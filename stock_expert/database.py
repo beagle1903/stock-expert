@@ -1062,20 +1062,28 @@ def get_candidate_outcomes(
         where = "WHERE review_date < ?"
         params.append(before_review_date.isoformat())
     params.append(limit_sessions)
+    # Read-only reporting column: the signal-day move from the exact signal snapshot.
+    # review_runs.id and market_snapshots (snapshot_id, ticker) are primary keys, so the
+    # LEFT JOINs cannot duplicate candidate rows; missing links yield NULL.
     with connect(settings) as conn:
         return list(
             conn.execute(
                 f"""
-                SELECT *
-                FROM candidate_outcomes
-                WHERE review_date IN (
+                SELECT co.*, ms.daily_change_pct AS signal_daily_change_pct
+                FROM candidate_outcomes co
+                LEFT JOIN review_runs rr
+                    ON rr.id = co.review_run_id
+                LEFT JOIN market_snapshots ms
+                    ON ms.snapshot_id = rr.signal_snapshot_id
+                    AND ms.ticker = co.ticker
+                WHERE co.review_date IN (
                     SELECT DISTINCT review_date
                     FROM candidate_outcomes
                     {where}
                     ORDER BY review_date DESC
                     LIMIT ?
                 )
-                ORDER BY review_date DESC, candidate_rank ASC
+                ORDER BY co.review_date DESC, co.candidate_rank ASC
                 """,
                 params,
             )

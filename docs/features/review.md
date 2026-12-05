@@ -24,6 +24,7 @@
 - Automatically rolls back when bucketed compounded return trails score-ranked by 3 percentage points; after session 10, promotion requires at least 6 session wins and a 3-point compounded edge
 - Reports rolling rank-band, setup-penalty, breakout-technical, score-ranked, and bucketed outcome diagnostics
 - Reports cumulative cutoff analysis for top 3/5/10/20/50 candidate ranks and identifies the best observed cutoff from the rolling candidate-outcome window
+- Reports reporting-only `feature_bands` in the rolling candidate diagnostics: setup-penalty (`0`, `0-0.05`, `0.05-0.10`, `>=0.10`), technical-boost (`<0`, `0`, `>0`), and signal-day move (`<0`, `0-5`, `5-9`, `>=9`, `not_captured`) bands with count, wins, average return, and win rate. The signal-day move comes from the review's exact `signal_snapshot_id` row in `market_snapshots`; CSV returns run previous close to last, so the `>=9` continuation band includes the overnight gap. Bands do not change scores, selection, exposure, or the best cutoff (GitHub issue #63)
 - Reuses an existing persisted review for the same signal/review date without replacing its candidate evidence
 - Historical ranking uses signal-date weights, and rolling weight calculations exclude future review sessions
 - Review runs retain signal snapshot, weight date, and the actual operational strategy version metadata

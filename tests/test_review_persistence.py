@@ -19,6 +19,7 @@ from stock_expert.database import (
     get_weights_as_of,
     init_db,
     insert_weights,
+    upsert_market_snapshots,
     persist_review_bundle,
     persist_strategy_pilot_review,
     ensure_strategy_pilot,
@@ -26,7 +27,7 @@ from stock_expert.database import (
     replace_picks_for_date,
     replace_strategy_pilot_baskets,
 )
-from stock_expert.models import PickRow, PriceBar, Weights
+from stock_expert.models import MarketSnapshot, PickRow, PriceBar, Weights
 from stock_expert.signal_window import SignalWindowCoverage, assess_signal_window
 
 
@@ -730,6 +731,77 @@ class ReviewPersistenceTests(unittest.TestCase):
 
         self.assertEqual([row["review_date"] for row in outcomes], ["2026-04-21"])
         self.assertEqual([row["score"] for row in outcomes], [1.0])
+
+    def _market_row(self, ticker: str, daily_change_pct: float) -> MarketSnapshot:
+        return MarketSnapshot(
+            date=date(2026, 4, 20),
+            ticker=ticker,
+            company_name=ticker,
+            last_price=10.0,
+            high_price=10.5,
+            low_price=9.5,
+            daily_change_pct=daily_change_pct,
+            volume=1_000_000.0,
+            weekly_perf_pct=0.0,
+            monthly_perf_pct=0.0,
+            ytd_perf_pct=0.0,
+            yearly_perf_pct=0.0,
+            technical_hourly="Neutral",
+            technical_daily="Neutral",
+            technical_weekly="Neutral",
+            technical_monthly="Neutral",
+            avg_volume_3m=1_000_000.0,
+            market_cap=1_000_000_000.0,
+            beta=1.0,
+        )
+
+    def test_candidate_outcomes_read_signal_day_move_from_exact_signal_snapshot(self) -> None:
+        signal_snapshot_id = create_snapshot_run(self.settings, date(2026, 4, 20), "daily_csv", "data")
+        decoy_snapshot_id = create_snapshot_run(self.settings, date(2026, 4, 20), "daily_csv", "data-rerun")
+        upsert_market_snapshots(self.settings, [self._market_row("AAA", 9.99)], signal_snapshot_id)
+        upsert_market_snapshots(
+            self.settings,
+            [self._market_row("AAA", -3.0), self._market_row("BBB", 4.0)],
+            decoy_snapshot_id,
+        )
+        outcomes = self._outcomes(score=1.0)
+        outcomes.append({**outcomes[0], "ticker": "BBB", "candidate_rank": 2, "selected_score_ranked": 0})
+        persist_review_bundle(
+            self.settings,
+            as_of=date(2026, 4, 20),
+            review_date=date(2026, 4, 21),
+            avg_return=0.05,
+            win_rate=1.0,
+            picks=self._picks(),
+            weights=Weights(date=date(2026, 4, 21), momentum_weight=0.62, volume_weight=0.38),
+            candidate_outcomes=outcomes,
+            signal_snapshot_id=signal_snapshot_id,
+        )
+        persist_review_bundle(
+            self.settings,
+            as_of=date(2026, 4, 21),
+            review_date=date(2026, 4, 22),
+            avg_return=0.05,
+            win_rate=1.0,
+            picks=self._picks(),
+            weights=Weights(date=date(2026, 4, 22), momentum_weight=0.62, volume_weight=0.38),
+            candidate_outcomes=self._outcomes(score=2.0),
+            signal_snapshot_id=None,
+        )
+
+        rows = get_candidate_outcomes(self.settings, limit_sessions=10)
+        with connect(self.settings) as conn:
+            raw_count = conn.execute("SELECT COUNT(*) FROM candidate_outcomes").fetchone()[0]
+
+        self.assertEqual(len(rows), raw_count)
+        self.assertEqual(
+            [(row["review_date"], row["ticker"], row["signal_daily_change_pct"]) for row in rows],
+            [
+                ("2026-04-22", "AAA", None),
+                ("2026-04-21", "AAA", 9.99),
+                ("2026-04-21", "BBB", None),
+            ],
+        )
 
 
 class SignalWindowPersistenceTests(unittest.TestCase):

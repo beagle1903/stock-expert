@@ -918,6 +918,60 @@ class ReviewOutputTests(unittest.TestCase):
         self.assertEqual(payload["strategies"][1]["strategy"], "bucketed")
         self.assertGreater(payload["strategies"][1]["avg_return"], payload["strategies"][0]["avg_return"])
 
+    def test_rolling_candidate_diagnostics_reports_feature_bands(self) -> None:
+        def row(return_pct: float, setup_penalty: float, technical: float, move: object = "absent") -> dict[str, object]:
+            payload: dict[str, object] = {
+                "review_date": "2026-04-21",
+                "candidate_rank": 1,
+                "return_pct": return_pct,
+                "setup_penalty": setup_penalty,
+                "technical": technical,
+                "selected_score_ranked": 0,
+                "selected_bucketed": 0,
+            }
+            if move != "absent":
+                payload["signal_daily_change_pct"] = move
+            return payload
+
+        rows = [
+            row(0.02, 0.0, -0.01, -1.5),
+            row(-0.01, 0.03, 0.0, 0.0),
+            row(0.03, 0.05, 0.04, 5.0),
+            row(0.00, 0.12, 0.0, 9.99),
+            row(0.04, 0.10, 0.06, None),
+            row(0.01, 0.0, 0.0),
+        ]
+
+        payload = rolling_candidate_diagnostics(rows)
+        bands = payload["feature_bands"]
+
+        def counts(name: str) -> list[tuple[str, int]]:
+            return [(entry["band"], entry["count"]) for entry in bands[name]]
+
+        self.assertEqual(
+            counts("setup_penalty"),
+            [("0", 2), ("0-0.05", 1), ("0.05-0.10", 1), (">=0.10", 2)],
+        )
+        self.assertEqual(counts("technical"), [("<0", 1), ("0", 3), (">0", 2)])
+        self.assertEqual(
+            counts("signal_day_move"),
+            [("<0", 1), ("0-5", 1), ("5-9", 1), (">=9", 1), ("not_captured", 2)],
+        )
+        not_captured = bands["signal_day_move"][4]
+        self.assertEqual(not_captured["wins"], 1)
+        self.assertEqual(not_captured["avg_return"], 0.025)
+        self.assertEqual(not_captured["win_rate"], 0.5)
+        tech_zero = bands["technical"][1]
+        self.assertEqual(set(tech_zero), {"band", "count", "wins", "avg_return", "win_rate"})
+        self.assertEqual(tech_zero["wins"], 0)
+        self.assertEqual(tech_zero["win_rate"], 0.0)
+        self.assertIn("reporting-only", payload["note"])
+        self.assertIn("overnight gap", payload["note"])
+
+        empty = rolling_candidate_diagnostics([])["feature_bands"]
+        self.assertEqual([entry["band"] for entry in empty["signal_day_move"]], ["<0", "0-5", "5-9", ">=9", "not_captured"])
+        self.assertTrue(all(entry["count"] == 0 for entry in empty["setup_penalty"]))
+
     def test_rolling_candidate_diagnostics_recommends_best_cutoff_from_rank_bands(self) -> None:
         rows = [
             {"review_date": "2026-04-21", "candidate_rank": 1, "return_pct": -0.03, "setup_penalty": 0.0, "technical": 0.0, "selected_score_ranked": 1, "selected_bucketed": 0},

@@ -42,6 +42,7 @@ Use this section for architecture or workflow decisions that affect future chang
 
 | Date | Decision | Why It Matters |
 | --- | --- | --- |
+| 2026-12-05 | Rolling candidate diagnostics report `feature_bands` (setup penalty, technical boost, signal-day move) read-only; `get_candidate_outcomes` adds `signal_daily_change_pct` from the review's exact signal snapshot (GitHub issue #63). | Over reviews 120–140 (top-50 outcomes) setup penalty 0 won 4.5% vs 24% at 0.05–0.10, the highest technical band won least, and signal-day `>=9%` names won 35% vs ~10%. Watch these bands before changing any penalty; the `>=9` band includes the overnight gap because CSV returns are previous close to last. |
 | 2026-11-20 | Operational snapshot reads are an allow-list of `daily_csv` and `legacy` source labels, not a deny-list of `yahoo_ohlcv`. | A `yahoo_history_browser` repair run (snapshot 122, 2026-08-13) slipped past the deny-list into review pricing and price-history windows. New labels are non-operational until added to `OPERATIONAL_SNAPSHOT_SOURCES`. |
 | 2026-09-17 | Yahoo OHLCV stays optional and secondary: source-owned `yahoo_ohlcv` snapshots, no live-CSV overwrite, no daily-CSV mutation. `midday-routine` removed; use `review --dry-run`. | Issue #14. |
 | 2026-09-17 | Removed `openwiki/`; operator docs stay in `memory.md` and `docs/`. | Duplicate generated wiki drifted from the canonical tree. |
