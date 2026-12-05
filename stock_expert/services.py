@@ -781,8 +781,65 @@ def rolling_candidate_diagnostics(rows: list[object]) -> dict[str, object]:
         },
         "patterns": patterns,
         "strategies": strategies,
-        "note": "Rolling evidence; the strategy pilot state controls operational selection.",
+        "feature_bands": _feature_bands(normalized),
+        "note": (
+            "Rolling evidence; the strategy pilot state controls operational selection. "
+            "Feature bands are reporting-only and do not change scoring or selection. "
+            "CSV returns run previous close to last price, so signal_day_move continuation "
+            "includes the overnight gap."
+        ),
     }
+
+
+def _setup_penalty_band(row: dict[str, object]) -> str:
+    penalty = float(row["setup_penalty"])
+    if penalty <= 0:
+        return "0"
+    if penalty < 0.05:
+        return "0-0.05"
+    if penalty < 0.10:
+        return "0.05-0.10"
+    return ">=0.10"
+
+
+def _technical_band(row: dict[str, object]) -> str:
+    technical = float(row["technical"])
+    if technical < 0:
+        return "<0"
+    if technical == 0:
+        return "0"
+    return ">0"
+
+
+def _signal_day_move_band(row: dict[str, object]) -> str:
+    move = row.get("signal_daily_change_pct")
+    if move is None:
+        return "not_captured"
+    move = float(move)
+    if move < 0:
+        return "<0"
+    if move < 5:
+        return "0-5"
+    if move < 9:
+        return "5-9"
+    return ">=9"
+
+
+def _feature_bands(rows: list[dict[str, object]]) -> dict[str, list[dict[str, object]]]:
+    """Reporting-only feature bands over candidate outcomes; never feeds selection."""
+    scored = [row for row in rows if row.get("return_pct") is not None]
+    specs = [
+        ("setup_penalty", ["0", "0-0.05", "0.05-0.10", ">=0.10"], _setup_penalty_band),
+        ("technical", ["<0", "0", ">0"], _technical_band),
+        ("signal_day_move", ["<0", "0-5", "5-9", ">=9", "not_captured"], _signal_day_move_band),
+    ]
+    result: dict[str, list[dict[str, object]]] = {}
+    for name, labels, classify in specs:
+        grouped: dict[str, list[float]] = {label: [] for label in labels}
+        for row in scored:
+            grouped[classify(row)].append(float(row["return_pct"]))
+        result[name] = [{"band": label, **_summary(grouped[label])} for label in labels]
+    return result
 
 
 def _candidate_outcome_rows(
