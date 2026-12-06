@@ -3,12 +3,12 @@ from __future__ import annotations
 import json
 import sqlite3
 from contextlib import contextmanager
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Iterable, Iterator, TypedDict
 
 from stock_expert.config import Settings
-from stock_expert.constants import MIN_DAILY_WIN_RETURN
-from stock_expert.models import MarketSnapshot, PickRow, PriceBar, SignalRow, Weights
+from stock_expert.constants import MIN_DAILY_WIN_RETURN, STRATEGY_FAMILY_QUANT
+from stock_expert.models import LlmStrategyRunRecord, MarketSnapshot, PickRow, PriceBar, SignalRow, Weights
 from stock_expert.pilot import PILOT_NAME, evaluate_pilot_sessions
 from stock_expert.signal_window import SignalWindowCoverage
 
@@ -99,6 +99,7 @@ CREATE TABLE IF NOT EXISTS picks (
     risk TEXT NOT NULL,
     horizon TEXT NOT NULL,
     selection_bucket TEXT NOT NULL DEFAULT 'score_ranked',
+    strategy_family TEXT NOT NULL DEFAULT 'quant' CHECK (strategy_family IN ('quant', 'llm')),
     PRIMARY KEY (snapshot_id, ticker)
 );
 
@@ -244,6 +245,7 @@ CREATE TABLE IF NOT EXISTS strategy_pilot_picks (
     close_price REAL,
     return_pct REAL,
     won INTEGER,
+    strategy_family TEXT NOT NULL DEFAULT 'quant' CHECK (strategy_family IN ('quant', 'llm')),
     PRIMARY KEY (pilot_name, signal_snapshot_id, strategy, ticker),
     FOREIGN KEY (pilot_name) REFERENCES strategy_pilot_state(pilot_name)
 );
@@ -259,6 +261,7 @@ CREATE TABLE IF NOT EXISTS strategy_pilot_sessions (
     wins INTEGER NOT NULL,
     avg_return REAL NOT NULL,
     is_complete INTEGER NOT NULL,
+    strategy_family TEXT NOT NULL DEFAULT 'quant' CHECK (strategy_family IN ('quant', 'llm')),
     PRIMARY KEY (pilot_name, signal_snapshot_id, strategy),
     FOREIGN KEY (pilot_name) REFERENCES strategy_pilot_state(pilot_name)
 );
@@ -274,6 +277,36 @@ CREATE TABLE IF NOT EXISTS signal_window_coverage (
     affected_components_json TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS llm_strategy_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    signal_snapshot_id INTEGER NOT NULL REFERENCES snapshot_runs(id),
+    signal_date TEXT NOT NULL,
+    target_trade_date TEXT NOT NULL,
+    pilot_name TEXT,
+    model_id TEXT NOT NULL,
+    prompt_version TEXT NOT NULL,
+    prompt_hash TEXT NOT NULL,
+    request_params_json TEXT NOT NULL,
+    candidate_tickers_json TEXT NOT NULL,
+    raw_response TEXT,
+    parsed_picks_json TEXT,
+    reasoning_text TEXT,
+    status TEXT NOT NULL CHECK (status IN ('ok', 'invalid', 'error')),
+    error_message TEXT,
+    prompt_tokens INTEGER,
+    completion_tokens INTEGER,
+    cost_usd REAL,
+    latency_ms INTEGER,
+    created_at TEXT NOT NULL,
+    UNIQUE (signal_snapshot_id, model_id, prompt_version)
+);
+
+CREATE TRIGGER IF NOT EXISTS llm_strategy_runs_immutable
+BEFORE UPDATE ON llm_strategy_runs
+BEGIN
+    SELECT RAISE(ABORT, 'llm_strategy_runs rows are immutable evidence');
+END;
+
 CREATE INDEX IF NOT EXISTS idx_snapshot_runs_date_id
 ON snapshot_runs(snapshot_date, id DESC);
 
@@ -285,6 +318,9 @@ ON review_missed_mover_results(review_run_id, mover_order);
 
 CREATE INDEX IF NOT EXISTS idx_strategy_pilot_sessions_order
 ON strategy_pilot_sessions(pilot_name, signal_snapshot_id, strategy);
+
+CREATE INDEX IF NOT EXISTS idx_llm_strategy_runs_signal_date
+ON llm_strategy_runs(signal_date);
 """
 
 
@@ -306,6 +342,7 @@ def init_db(settings: Settings) -> None:
         _migrate_intraday_snapshots(conn)
         _ensure_market_snapshot_enrichment_columns(conn)
         _ensure_picks_selection_bucket_column(conn)
+        _ensure_strategy_family_columns(conn)
         _ensure_review_integrity(conn)
         _ensure_snapshot_provenance(conn)
 
@@ -417,6 +454,21 @@ def _ensure_picks_selection_bucket_column(conn: sqlite3.Connection) -> None:
         return
     if not _has_column(conn, "picks", "selection_bucket"):
         conn.execute("ALTER TABLE picks ADD COLUMN selection_bucket TEXT NOT NULL DEFAULT 'score_ranked'")
+
+
+_STRATEGY_FAMILY_TABLES = ("picks", "strategy_pilot_picks", "strategy_pilot_sessions")
+
+
+def _ensure_strategy_family_columns(conn: sqlite3.Connection) -> None:
+    """Add strategy_family to pre-#66 tables; existing rows backfill to 'quant'."""
+    for table in _STRATEGY_FAMILY_TABLES:
+        if not conn.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)).fetchone():
+            continue
+        if not _has_column(conn, table, "strategy_family"):
+            conn.execute(
+                f"ALTER TABLE {table} ADD COLUMN strategy_family TEXT NOT NULL DEFAULT 'quant' "
+                "CHECK (strategy_family IN ('quant', 'llm'))"
+            )
 
 
 def _ensure_review_integrity(conn: sqlite3.Connection) -> None:
@@ -835,9 +887,9 @@ def _replace_picks_for_snapshot_conn(
         """
         INSERT INTO picks (
             snapshot_id, date, ticker, score, kap, momentum, volume, risk,
-            horizon, selection_bucket
+            horizon, selection_bucket, strategy_family
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         [
             (
@@ -851,6 +903,7 @@ def _replace_picks_for_snapshot_conn(
                 row.risk,
                 row.horizon,
                 row.selection_bucket,
+                row.strategy_family,
             )
             for row in pick_rows
         ],
@@ -1227,9 +1280,9 @@ def _replace_strategy_pilot_baskets_conn(
         INSERT INTO strategy_pilot_picks (
             pilot_name, signal_snapshot_id, signal_date, target_trade_date,
             strategy, ticker, selection_rank, candidate_rank, score,
-            selection_bucket
+            selection_bucket, strategy_family
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         [
             (
@@ -1243,6 +1296,7 @@ def _replace_strategy_pilot_baskets_conn(
                 row["candidate_rank"],
                 row["score"],
                 row["selection_bucket"],
+                row.get("strategy_family", STRATEGY_FAMILY_QUANT),
             )
             for row in rows
         ],
@@ -1609,9 +1663,9 @@ def _insert_strategy_pilot_results_conn(
             INSERT INTO strategy_pilot_sessions (
                 pilot_name, signal_snapshot_id, signal_date, review_date,
                 strategy, pick_count, evaluated_count, wins, avg_return,
-                is_complete
+                is_complete, strategy_family
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 PILOT_NAME,
@@ -1624,6 +1678,7 @@ def _insert_strategy_pilot_results_conn(
                 wins,
                 avg_return,
                 is_complete,
+                STRATEGY_FAMILY_QUANT,
             ),
         )
 
@@ -1897,3 +1952,153 @@ def get_market_snapshots_for_date(settings: Settings, target_date: date) -> list
         )
         for row in rows
     ]
+
+
+LLM_STRATEGY_RUN_STATUSES = ("ok", "invalid", "error")
+_PARSED_PICK_KEYS = ("ticker", "rank", "rationale")
+_LLM_STRATEGY_RUN_COLUMNS = """
+    id, signal_snapshot_id, signal_date, target_trade_date, pilot_name,
+    model_id, prompt_version, prompt_hash, request_params_json,
+    candidate_tickers_json, raw_response, parsed_picks_json, reasoning_text,
+    status, error_message, prompt_tokens, completion_tokens, cost_usd,
+    latency_ms, created_at
+"""
+
+
+def _validate_llm_strategy_run(record: LlmStrategyRunRecord) -> None:
+    if record.status not in LLM_STRATEGY_RUN_STATUSES:
+        raise ValueError(f"unknown llm strategy run status: {record.status!r}")
+    for name in ("model_id", "prompt_version", "prompt_hash"):
+        if not str(getattr(record, name) or "").strip():
+            raise ValueError(f"llm strategy run requires a non-empty {name}")
+    if not isinstance(record.request_params, dict):
+        raise ValueError("llm strategy run request_params must be a dict")
+    if not isinstance(record.candidate_tickers, list):
+        raise ValueError("llm strategy run candidate_tickers must be a list")
+    if record.parsed_picks is not None:
+        if not isinstance(record.parsed_picks, list):
+            raise ValueError("llm strategy run parsed_picks must be a list")
+        for pick in record.parsed_picks:
+            if not isinstance(pick, dict) or any(key not in pick for key in _PARSED_PICK_KEYS):
+                raise ValueError("each parsed pick needs ticker, rank, and rationale")
+
+
+def insert_llm_strategy_run(settings: Settings, record: LlmStrategyRunRecord) -> int:
+    """Persist one LLM strategy call once; a repeat returns the existing id unchanged."""
+    init_db(settings)
+    with connect(settings) as conn:
+        return _insert_llm_strategy_run_conn(conn, record)
+
+
+def _insert_llm_strategy_run_conn(conn: sqlite3.Connection, record: LlmStrategyRunRecord) -> int:
+    """Insert-once inside the caller's transaction (rows are immutable evidence)."""
+    _validate_llm_strategy_run(record)
+    created_at = record.created_at or datetime.now(timezone.utc).isoformat(timespec="seconds")
+    # json.dumps raises TypeError for non-serializable values before anything is written.
+    request_params_json = json.dumps(record.request_params, sort_keys=True)
+    candidate_tickers_json = json.dumps(record.candidate_tickers)
+    parsed_picks_json = None if record.parsed_picks is None else json.dumps(record.parsed_picks)
+    conn.execute(
+        """
+        INSERT INTO llm_strategy_runs (
+            signal_snapshot_id, signal_date, target_trade_date, pilot_name,
+            model_id, prompt_version, prompt_hash, request_params_json,
+            candidate_tickers_json, raw_response, parsed_picks_json, reasoning_text,
+            status, error_message, prompt_tokens, completion_tokens, cost_usd,
+            latency_ms, created_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (signal_snapshot_id, model_id, prompt_version) DO NOTHING
+        """,
+        (
+            record.signal_snapshot_id,
+            record.signal_date.isoformat(),
+            record.target_trade_date.isoformat(),
+            record.pilot_name,
+            record.model_id,
+            record.prompt_version,
+            record.prompt_hash,
+            request_params_json,
+            candidate_tickers_json,
+            record.raw_response,
+            parsed_picks_json,
+            record.reasoning_text,
+            record.status,
+            record.error_message,
+            record.prompt_tokens,
+            record.completion_tokens,
+            record.cost_usd,
+            record.latency_ms,
+            created_at,
+        ),
+    )
+    row = conn.execute(
+        """
+        SELECT id FROM llm_strategy_runs
+        WHERE signal_snapshot_id = ? AND model_id = ? AND prompt_version = ?
+        """,
+        (record.signal_snapshot_id, record.model_id, record.prompt_version),
+    ).fetchone()
+    return int(row["id"])
+
+
+def _llm_strategy_run_dict(row: sqlite3.Row) -> dict[str, object]:
+    parsed_picks_json = row["parsed_picks_json"]
+    return {
+        "id": int(row["id"]),
+        "signal_snapshot_id": int(row["signal_snapshot_id"]),
+        "signal_date": str(row["signal_date"]),
+        "target_trade_date": str(row["target_trade_date"]),
+        "pilot_name": row["pilot_name"],
+        "model_id": str(row["model_id"]),
+        "prompt_version": str(row["prompt_version"]),
+        "prompt_hash": str(row["prompt_hash"]),
+        "request_params": json.loads(row["request_params_json"]),
+        "candidate_tickers": json.loads(row["candidate_tickers_json"]),
+        "raw_response": row["raw_response"],
+        "parsed_picks": None if parsed_picks_json is None else json.loads(parsed_picks_json),
+        "reasoning_text": row["reasoning_text"],
+        "status": str(row["status"]),
+        "error_message": row["error_message"],
+        "prompt_tokens": row["prompt_tokens"],
+        "completion_tokens": row["completion_tokens"],
+        "cost_usd": row["cost_usd"],
+        "latency_ms": row["latency_ms"],
+        "created_at": str(row["created_at"]),
+    }
+
+
+def get_llm_strategy_run(
+    settings: Settings,
+    signal_snapshot_id: int,
+    model_id: str,
+    prompt_version: str,
+) -> dict[str, object] | None:
+    init_db(settings)
+    with connect(settings) as conn:
+        row = conn.execute(
+            f"""
+            SELECT {_LLM_STRATEGY_RUN_COLUMNS}
+            FROM llm_strategy_runs
+            WHERE signal_snapshot_id = ? AND model_id = ? AND prompt_version = ?
+            """,
+            (signal_snapshot_id, model_id, prompt_version),
+        ).fetchone()
+    return None if row is None else _llm_strategy_run_dict(row)
+
+
+def list_llm_strategy_runs_for_date(settings: Settings, signal_date: date) -> list[dict[str, object]]:
+    init_db(settings)
+    with connect(settings) as conn:
+        rows = list(
+            conn.execute(
+                f"""
+                SELECT {_LLM_STRATEGY_RUN_COLUMNS}
+                FROM llm_strategy_runs
+                WHERE signal_date = ?
+                ORDER BY id
+                """,
+                (signal_date.isoformat(),),
+            )
+        )
+    return [_llm_strategy_run_dict(row) for row in rows]

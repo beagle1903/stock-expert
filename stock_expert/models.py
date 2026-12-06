@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date
 
+from stock_expert.constants import STRATEGY_FAMILY_QUANT
+
 
 @dataclass(frozen=True)
 class PriceBar:
@@ -45,6 +47,7 @@ class PickRow:
     liquidity: float = 0.0
     horizon: str = "intraday"
     selection_bucket: str = "score_ranked"
+    strategy_family: str = STRATEGY_FAMILY_QUANT
 
 
 @dataclass(frozen=True)
@@ -77,3 +80,32 @@ class MarketSnapshot:
     beta: float
     revenue: float = 0.0
     pe_ratio: float = 0.0
+
+
+@dataclass(frozen=True)
+class LlmStrategyRunRecord:
+    """One LLM strategy call, persisted once as immutable evidence.
+
+    JSON-shaped fields hold Python objects; the database layer serializes them.
+    There is deliberately no field for an API key.
+    """
+
+    signal_snapshot_id: int
+    signal_date: date
+    target_trade_date: date
+    model_id: str
+    prompt_version: str
+    prompt_hash: str
+    request_params: dict
+    candidate_tickers: list
+    status: str
+    pilot_name: str | None = None
+    raw_response: str | None = None
+    parsed_picks: list | None = None
+    reasoning_text: str | None = None
+    error_message: str | None = None
+    prompt_tokens: int | None = None
+    completion_tokens: int | None = None
+    cost_usd: float | None = None
+    latency_ms: int | None = None
+    created_at: str | None = None
