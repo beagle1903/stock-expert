@@ -64,13 +64,22 @@
 
 ## Active Enhancement
 
-- GitHub issue #66 (LLM strategy mode) step 1 is on `llm-strategy-schema`:
-  schema only. `picks`, `strategy_pilot_picks`, and `strategy_pilot_sessions`
+- GitHub issue #66 (LLM strategy mode) step 2 is on `llm-openrouter-client`:
+  a stdlib OpenRouter client (`stock_expert/openrouter.py`), LLM settings
+  (`STOCK_EXPERT_LLM_MODEL`, default `nvidia/nemotron-3.5-super-vl:free`;
+  optional `OPENROUTER_API_KEY`; timeout, max-tokens, attempt, and
+  total-deadline knobs that warn and fall back to defaults when invalid),
+  and `stock_expert/llm_strategy.py` with the `rerank-v1` prompt, strict
+  response schema, validator, and `run_rerank`, which returns an unsaved
+  `LlmStrategyRunRecord` after in-call retries. Nothing calls it yet, so
+  routine, review, picks, CLI, and API behavior are unchanged. See
+  `docs/features/llm-strategy.md`. Step 1 (merged to `main`) was schema
+  only: `picks`, `strategy_pilot_picks`, and `strategy_pilot_sessions`
   carry `strategy_family` (`quant` today; existing rows backfill to `quant`),
   and the new immutable, insert-once `llm_strategy_runs` table records each
   LLM call without any API key. The LLM arm is a forward-only shadow pilot:
   quant ranking, picks, reviews, pilot evaluation, CLI output, and API
-  responses are unchanged. Steps 2-4 (LLM client, shadow pilot arm in the
+  responses are unchanged. Steps 3-4 (shadow pilot arm in the
   signal-publication transaction, review and Evidence Console) are pending.
   Step 3 constraints from the strategy review: keep LLM baskets out of
   `picks` (its key, delete, review, and API reads have no family filter);

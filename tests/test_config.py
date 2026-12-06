@@ -1,14 +1,17 @@
 from __future__ import annotations
 
+import io
 import subprocess
 import os
 import shutil
 import unittest
 import uuid
+from contextlib import redirect_stderr
 from pathlib import Path
 from unittest.mock import patch
 
-from stock_expert.config import _default_db_path, _load_dotenv, get_settings
+from stock_expert.config import Settings, _default_db_path, _load_dotenv, get_settings
+from stock_expert.constants import DEFAULT_LLM_MODEL
 
 
 class DefaultDatabasePathTests(unittest.TestCase):
@@ -90,6 +93,122 @@ class DefaultDatabasePathTests(unittest.TestCase):
             load_dotenv.assert_called_once_with(project)
         finally:
             shutil.rmtree(project, ignore_errors=True)
+
+
+class LlmSettingsTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.project = Path(__file__).resolve().parent.parent / ".test_tmp" / f"llm_settings_{uuid.uuid4().hex}"
+        self.fake_module = self.project / "stock_expert" / "config.py"
+        self.fake_module.parent.mkdir(parents=True)
+
+    def tearDown(self) -> None:
+        shutil.rmtree(self.project, ignore_errors=True)
+
+    def _settings(self) -> Settings:
+        with (
+            patch("stock_expert.config.__file__", str(self.fake_module)),
+            patch("stock_expert.config._default_db_path", return_value=self.project / "data/test.db"),
+        ):
+            return get_settings()
+
+    @patch.dict("os.environ", {}, clear=True)
+    def test_defaults_without_env(self) -> None:
+        settings = self._settings()
+        self.assertEqual(settings.llm_model, DEFAULT_LLM_MODEL)
+        self.assertEqual(DEFAULT_LLM_MODEL, "nvidia/nemotron-3.5-super-vl:free")
+        self.assertEqual(settings.llm_timeout_seconds, 60.0)
+        self.assertEqual(settings.llm_max_tokens, 4000)
+        self.assertEqual(settings.llm_max_attempts, 3)
+        self.assertEqual(settings.llm_deadline_seconds, 180.0)
+        self.assertIsNone(settings.openrouter_api_key)
+
+    @patch.dict(
+        "os.environ",
+        {
+            "STOCK_EXPERT_LLM_MODEL": "vendor/other-model",
+            "STOCK_EXPERT_LLM_TIMEOUT_SECONDS": "12.5",
+            "STOCK_EXPERT_LLM_MAX_TOKENS": "2000",
+            "STOCK_EXPERT_LLM_MAX_ATTEMPTS": "5",
+            "OPENROUTER_API_KEY": "sk-or-env-secret",
+        },
+        clear=True,
+    )
+    def test_env_overrides(self) -> None:
+        settings = self._settings()
+        self.assertEqual(settings.llm_model, "vendor/other-model")
+        self.assertEqual(settings.llm_timeout_seconds, 12.5)
+        self.assertEqual(settings.llm_max_tokens, 2000)
+        self.assertEqual(settings.llm_max_attempts, 5)
+        self.assertEqual(settings.openrouter_api_key, "sk-or-env-secret")
+        self.assertNotIn("sk-or-env-secret", repr(settings))
+
+    @patch.dict("os.environ", {"STOCK_EXPERT_LLM_MAX_TOKENS": "1500"}, clear=True)
+    def test_dotenv_supplies_values_and_env_wins(self) -> None:
+        (self.project / ".env").write_text(
+            "\n".join(
+                [
+                    "STOCK_EXPERT_LLM_MODEL=vendor/dotenv-model",
+                    "STOCK_EXPERT_LLM_MAX_TOKENS=999",
+                    "OPENROUTER_API_KEY='sk-or-dotenv-secret'",
+                ]
+            ),
+            encoding="utf-8",
+        )
+        settings = self._settings()
+        self.assertEqual(settings.llm_model, "vendor/dotenv-model")
+        self.assertEqual(settings.llm_max_tokens, 1500)
+        self.assertEqual(settings.openrouter_api_key, "sk-or-dotenv-secret")
+
+    @patch.dict("os.environ", {"OPENROUTER_API_KEY": "  "}, clear=True)
+    def test_blank_key_is_unavailable(self) -> None:
+        self.assertIsNone(self._settings().openrouter_api_key)
+
+    def test_invalid_or_out_of_range_values_warn_and_use_defaults(self) -> None:
+        cases = (
+            ("STOCK_EXPERT_LLM_TIMEOUT_SECONDS", "soon", "llm_timeout_seconds", 60.0),
+            ("STOCK_EXPERT_LLM_TIMEOUT_SECONDS", "0", "llm_timeout_seconds", 60.0),
+            ("STOCK_EXPERT_LLM_TIMEOUT_SECONDS", "121", "llm_timeout_seconds", 60.0),
+            ("STOCK_EXPERT_LLM_TIMEOUT_SECONDS", "nan", "llm_timeout_seconds", 60.0),
+            ("STOCK_EXPERT_LLM_MAX_TOKENS", "-1", "llm_max_tokens", 4000),
+            ("STOCK_EXPERT_LLM_MAX_TOKENS", "1.5", "llm_max_tokens", 4000),
+            ("STOCK_EXPERT_LLM_MAX_ATTEMPTS", "many", "llm_max_attempts", 3),
+            ("STOCK_EXPERT_LLM_MAX_ATTEMPTS", "6", "llm_max_attempts", 3),
+            ("STOCK_EXPERT_LLM_DEADLINE_SECONDS", "-5", "llm_deadline_seconds", 180.0),
+        )
+        for name, value, attribute, default in cases:
+            env = {name: value, "OPENROUTER_API_KEY": "sk-or-never-printed"}
+            with self.subTest(name=name, value=value), patch.dict("os.environ", env, clear=True):
+                stderr = io.StringIO()
+                with redirect_stderr(stderr):
+                    settings = self._settings()
+                self.assertEqual(getattr(settings, attribute), default)
+                warning = stderr.getvalue()
+                self.assertIn(name, warning)
+                self.assertEqual(warning.count("\n"), 1)
+                self.assertNotIn("sk-or-never-printed", warning)
+
+    @patch.dict(
+        "os.environ",
+        {
+            "STOCK_EXPERT_LLM_TIMEOUT_SECONDS": "120",
+            "STOCK_EXPERT_LLM_MAX_ATTEMPTS": "5",
+            "STOCK_EXPERT_LLM_DEADLINE_SECONDS": "300",
+        },
+        clear=True,
+    )
+    def test_upper_bounds_are_inclusive_and_deadline_is_configurable(self) -> None:
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            settings = self._settings()
+        self.assertEqual(settings.llm_timeout_seconds, 120.0)
+        self.assertEqual(settings.llm_max_attempts, 5)
+        self.assertEqual(settings.llm_deadline_seconds, 300.0)
+        self.assertEqual(stderr.getvalue(), "")
+
+    def test_direct_construction_keeps_defaults(self) -> None:
+        settings = Settings(base_dir=Path("x"), data_dir=Path("x/data"), db_path=Path("x/data/t.db"))
+        self.assertEqual(settings.llm_model, DEFAULT_LLM_MODEL)
+        self.assertIsNone(settings.openrouter_api_key)
 
 
 if __name__ == "__main__":
