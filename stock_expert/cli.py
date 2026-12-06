@@ -9,6 +9,7 @@ from stock_expert.config import get_settings
 from stock_expert.daily_csv import DailyCsvError, import_daily_csv_command, import_daily_csv_folder_command
 from stock_expert.investing_csv import InvestingCsvError, refresh_investing_csvs_command
 from stock_expert.services import (
+    LlmShadowRun,
     RankingContext,
     ReviewEvidenceConflict,
     bucketed_strategy_comparison_output,
@@ -16,6 +17,7 @@ from stock_expert.services import (
     daily_summary,
     downside_risk_output,
     ensure_bucketed_default_pilot,
+    llm_shadow_pilot_output,
     market_context_output,
     picks_output,
     published_signal_window,
@@ -288,10 +290,14 @@ def main() -> int:
         except ReviewEvidenceConflict as exc:
             print(f"{args.command}: {exc}", file=sys.stderr)
             return 1
+        # Opt-in LLM shadow arm (issue #66): only the routine passes this, so
+        # `picks`, `daily`, and dry runs never call the model.
+        llm_shadow = LlmShadowRun()
         pick_list_output = picks_output(
             settings,
             as_of,
             ranking_context=ranking_context,
+            llm_shadow=llm_shadow,
         )
         # Evidence only: the basket above was published unchanged. Warn from
         # the coverage row stored with it; no row means no warning.
@@ -314,6 +320,9 @@ def main() -> int:
                 ranking_context=ranking_context,
             )
         )
+        print()
+        print("LLM Shadow Pilot:")
+        print(llm_shadow_pilot_output(settings, as_of, llm_shadow=llm_shadow))
         print()
         print("Downside Risk Diagnostic:")
         print(downside_risk_output(settings, as_of, ranking_context=ranking_context))

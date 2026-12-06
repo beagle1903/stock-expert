@@ -4,10 +4,12 @@ GitHub issue #66. The LLM arm is a forward-only shadow pilot: a model re-ranks
 the quant shortlist and its basket is recorded as immutable evidence. It never
 replaces operational picks.
 
-Status: step 1 (schema, `llm_strategy_runs`) is on `main`. Step 2 (this page:
-client, settings, prompt, validation) is on `llm-openrouter-client`. Nothing
-calls the LLM yet; routine, review, picks, CLI, and API behavior are unchanged.
-Step 3 wires `run_rerank` into the signal-publication transaction.
+Status: steps 1 (schema, `llm_strategy_runs`) and 2 (client, settings,
+prompt, validation) are on `main`. Step 3 (the shadow pilot arm in `routine`,
+its review, and the `LLM Shadow Pilot:` routine section) is on
+`llm-shadow-pilot`. Step 4 (web API and Evidence Console) is pending; the API
+reads still filter on `bucketed-default-v1`, so LLM pilot rows are not served
+yet.
 
 ## Configuration
 
@@ -18,8 +20,8 @@ environment wins). See `.env.example`.
 | --- | --- | --- |
 | `OPENROUTER_API_KEY` | unset | Optional. Unset or blank means the LLM arm is unavailable: `run_rerank` returns an `error` record and makes no network call. Held only in `Settings.openrouter_api_key` (`repr=False`). |
 | `STOCK_EXPERT_LLM_MODEL` | `nvidia/nemotron-3.5-super-vl:free` (`DEFAULT_LLM_MODEL` in `constants.py`) | Any OpenRouter model id that does not contain `:online`. |
-| `STOCK_EXPERT_LLM_TIMEOUT_SECONDS` | `60` | Per HTTP attempt. Positive number, at most `120`. |
-| `STOCK_EXPERT_LLM_MAX_TOKENS` | `4000` | Positive integer. |
+| `STOCK_EXPERT_LLM_TIMEOUT_SECONDS` | `120` | Per HTTP attempt, including generating and reading the whole response. Positive number, at most `120`. |
+| `STOCK_EXPERT_LLM_MAX_TOKENS` | `16000` | Positive integer. Reasoning tokens share this budget with the answer; a live `rerank-v1` run at `4000` stopped with `finish_reason: length` and truncated JSON, so keep it well above the model's reasoning length. |
 | `STOCK_EXPERT_LLM_MAX_ATTEMPTS` | `3` | Positive integer, at most `5`; total attempts including retries. |
 | `STOCK_EXPERT_LLM_DEADLINE_SECONDS` | `180` | Positive number; wall-clock budget for one call, attempts plus retry waits. |
 
@@ -135,3 +137,101 @@ inside the call, before the insert.
 - `--dry-run` never calls the network.
 - Call OpenRouter outside the publication transaction, then insert the record
   inside it.
+
+## Shadow pilot (step 3)
+
+### Pilot identity
+
+- `llm_pilot_name(model_id, prompt_version)` (`stock_expert/pilot.py`) is
+  `llm-rerank:<model_id>:<prompt_version>`. A model or prompt change starts a
+  fresh pilot with its own `strategy_pilot_state` row and independent
+  evidence; nothing is shared with `bucketed-default-v1`.
+- Two strategies per signal snapshot inside the pilot:
+  - `quant` (family `quant`): the control, exactly the operational basket
+    published for that snapshot (same tickers and order, `selection_bucket`
+    from the operational pick).
+  - `llm_rerank` (family `llm`): the model's basket, only for an `ok` run.
+    Ordered by the model's rank; `candidate_rank` is the position in the quant
+    ranked list, `score` the quant score, `selection_bucket` `llm_rerank`.
+- The state row is created once (`INSERT OR IGNORE`) with `status 'active'`,
+  `started_signal_date` = the first published signal date,
+  `decision_reason 'shadow_pilot'`, and the momentum/volume weights the
+  ranking used.
+
+### When the arm runs
+
+Only `routine` opts in (`LlmShadowRun` passed through `picks_output` to
+`generate_picks`). `picks`, `daily`, `daily_summary`, `review`, the bucketed
+comparison, and every `--dry-run` path never call the model. Within the
+routine, checks run in this order; a skip stores nothing and sends nothing,
+and the reason appears in the routine output:
+
+| Reason | Meaning |
+| --- | --- |
+| `empty_basket` | The operational basket is empty (no signals, no snapshot, or zero picks). |
+| `reviewed_session` | This LLM pilot already has a reviewed session for the snapshot; its baskets are immutable. |
+| (reuse, `reused_stored_run`) | An `llm_strategy_runs` row exists for (snapshot, model, prompt version): its stored answer is republished without a call (`outcome: reused`), whatever its status. Reuse needs no key and no network. |
+| (reuse, `reused_identical_prompt`) | Every `routine` imports a new snapshot, so a same-day rerun is a new snapshot. The prompt (`build_rerank_prompt` + `prompt_hash`) is computed first; if the latest run for the same signal date, model, and prompt version has the same `prompt_hash` and status `ok` or `invalid` (a model answer), no call is made. A new insert-once row for the new snapshot copies its status, raw response, parsed picks, reasoning, tokens, cost, latency, `request_params` (messages, finish reason), and its original `created_at` (the time of the real call, not of the copy), with `request_params.client.reused_from_run_id` = the source run id. An `error` run is never copied (the model never answered), so a later snapshot may call again. A different `prompt_hash` (the CSV data changed) is a legitimate new call. Needs no key and no network. |
+| `missing_api_key` | `OPENROUTER_API_KEY` is unset or blank. |
+| `historical_signal_date` | Forward-only guard: the model is called only when the target trade date is strictly after the machine-local `date.today()`. On or after the target day (including an evening `routine --date <signal date>`, which could see that session's outcome) no call is made. No backfill. The two reuse paths above come first because they only replay answers from calls that passed this guard. |
+| `runner_exception` | The runner raised, or returned a record for another snapshot/model/prompt. Nothing is stored. |
+| `publication_failed` | The publication transaction with LLM rows failed; it rolled back as a whole and the quant basket was published again on its own. Then, for a fresh call or copy, the run record alone is inserted (insert-once) in its own small transaction so a paid answer is not lost and a later same-day snapshot can copy it; no pilot state or baskets are written. `skip_detail` carries the scrubbed exception type and message (for example `IntegrityError: ...` versus `OperationalError: database is locked`) and whether the run record was saved; a save failure is reported, never raised. |
+
+`dry_run` is also recorded on the in-memory outcome if a caller passes one to
+a dry run.
+
+### Order and atomicity
+
+1. Rank and select the operational basket (unchanged).
+2. Outside any transaction, call `run_rerank` with the first
+   `LLM_SHORTLIST_SIZE = 30` ranked `PickRow`s (the same in-memory list the
+   basket came from) and `basket_size = len(operational basket)`. Any
+   exception becomes `runner_exception`; quant publication always proceeds.
+3. One transaction: operational picks, bucketed pilot baskets, signal-window
+   coverage (all unchanged), then the `llm_strategy_runs` insert (insert-once),
+   the LLM pilot state row, and the LLM pilot baskets
+   (`_replace_strategy_pilot_baskets_conn(..., pilot_name=...)`). This covers
+   both `replace_picks_and_strategy_pilot_baskets` and the
+   `replace_picks_for_date` path used before the bucketed pilot starts.
+
+LLM rows never go into `picks`; the operational basket and its JSON are the
+same with or without the arm.
+
+A publication of a snapshot without an LLM publication (the `picks` command,
+any skip, or the `publication_failed` fallback) deletes that snapshot's
+unreviewed `llm-rerank:` pilot baskets in the same transaction, so a quant
+control never diverges from the published `picks`. Reviewed LLM baskets are
+immutable and stay; run rows and pilot state rows are never deleted.
+
+### Review
+
+`_insert_strategy_pilot_results_conn` (called from `persist_review_bundle`
+and `persist_strategy_pilot_review`, so both review paths) first runs the
+bucketed pilot exactly as before, then every `llm-rerank:` pilot with baskets
+for the snapshot, inside the same review transaction: per-pilot immutability
+guard, the same target prices (close minus open over open), one session row
+per basket strategy with `strategy_family` taken from the basket rows, and
+`is_complete` as for the bucketed pilot. No promotion or rollback evaluation
+runs and the state statistics are not updated: the pilot stays `active` and
+nothing switches operational picks.
+
+### Report
+
+`llm_shadow_pilot_output(settings, signal_date, llm_shadow=None)` is
+read-only JSON printed by `routine` as `LLM Shadow Pilot:` after the bucketed
+comparison:
+
+- `model_id`, `prompt_version`, `pilot_name`, `signal_snapshot_id`.
+- `run`: the stored run's `status`, `reused`, `reuse_reason` (this
+  publication's reason, when reused), `reused_from_run_id` (from the stored
+  row, for a copy), `picks` (`ticker`, `rank`),
+  `prompt_tokens`, `completion_tokens`, `cost_usd`, `latency_ms`,
+  `finish_reason`, `error_message`; or `{"status": "skipped", "skip_reason":
+  ...}` when nothing is stored (the in-memory reason, else `not_run`).
+  Reasoning text and rationales are stored but not printed.
+- `evidence`: since `started_signal_date`, `sessions` (complete paired
+  sessions), `llm_session_wins` (LLM average return strictly above quant),
+  `quant_compounded_return`, `llm_compounded_return`, `compounded_edge`
+  (LLM minus quant), `incomplete_sessions` (both arms present, one
+  incomplete), and `unpaired_sessions` (quant control only, for example after
+  an `invalid` or `error` run).

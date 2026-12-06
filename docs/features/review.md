@@ -21,6 +21,7 @@
 - Persists an incomplete paired session when target prices are unavailable so missing evidence remains visible instead of disappearing
 - Pilot sessions are immutable after first review, evaluated in signal-date order, and bounded to dates on or after the recorded pilot start
 - Only sessions with complete outcomes for both arms advance the ten-session pilot counter
+- The same review transaction also writes LLM shadow pilot sessions (`llm-rerank:<model>:<prompt version>`, GitHub issue #66): one row per basket strategy (`quant` control, `llm_rerank`) with the basket's `strategy_family`, same prices and completeness rule, written once per pilot and snapshot. Shadow pilots get no promotion/rollback evaluation; `routine` prints their cumulative evidence as `LLM Shadow Pilot:`
 - Automatically rolls back when bucketed compounded return trails score-ranked by 3 percentage points; after session 10, promotion requires at least 6 session wins and a 3-point compounded edge
 - Reports rolling rank-band, setup-penalty, breakout-technical, score-ranked, and bucketed outcome diagnostics
 - Reports cumulative cutoff analysis for top 3/5/10/20/50 candidate ranks and identifies the best observed cutoff from the rolling candidate-outcome window

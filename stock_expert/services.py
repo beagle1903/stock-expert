@@ -1,18 +1,20 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date
 
 from stock_expert.config import Settings
-from stock_expert.constants import MIN_DAILY_WIN_RETURN
+from stock_expert.constants import MIN_DAILY_WIN_RETURN, STRATEGY_FAMILY_LLM, STRATEGY_FAMILY_QUANT
 from stock_expert.database import (
     ensure_strategy_pilot,
     get_candidate_outcomes,
     get_conflicting_review_runs,
     get_latest_weights,
+    find_llm_strategy_run_for_prompt,
     get_latest_snapshot_id,
+    get_llm_strategy_run,
     get_market_snapshots_for_date,
     get_operational_snapshot_dates,
     get_pick_results,
@@ -22,10 +24,13 @@ from stock_expert.database import (
     get_recent_review_runs,
     get_review_run,
     get_signal_window_coverage,
+    get_strategy_pilot_sessions,
     get_strategy_pilot_state,
+    get_strategy_pilot_state_named,
     get_top_movers,
     get_weights_as_of,
     init_db,
+    insert_llm_strategy_run,
     insert_weights,
     persist_review_bundle,
     persist_strategy_pilot_review,
@@ -33,13 +38,20 @@ from stock_expert.database import (
     replace_picks_for_date,
     upsert_signals,
 )
-from stock_expert.models import PickRow, SignalRow, Weights
+from stock_expert.llm_strategy import PROMPT_VERSION, build_rerank_prompt, prompt_hash, response_schema, run_rerank
+from stock_expert.models import LlmShadowPublication, LlmStrategyRunRecord, PickRow, SignalRow, Weights
+from stock_expert.openrouter import scrub_secret
 from stock_expert.pilot import (
+    LLM_CONTROL_STRATEGY,
+    LLM_RERANK_STRATEGY,
+    LLM_SHORTLIST_SIZE,
     PILOT_MIN_BUCKETED_WINS,
     PILOT_NAME,
     PILOT_PROMOTION_EDGE,
     PILOT_ROLLBACK_EDGE,
     PILOT_SESSION_TARGET,
+    evaluate_llm_shadow_sessions,
+    llm_pilot_name,
     operational_strategy,
 )
 from stock_expert.signal_window import (
@@ -73,6 +85,53 @@ from stock_expert.trading_calendar import (
 @dataclass
 class RankingContext:
     rankings: dict[date, tuple[list[PickRow], list[SignalRow], int | None]] = field(default_factory=dict)
+
+
+# Why the LLM shadow arm did not call the model for a publication (issue #66).
+LLM_SKIP_DRY_RUN = "dry_run"
+LLM_SKIP_EMPTY_BASKET = "empty_basket"
+LLM_SKIP_REVIEWED_SESSION = "reviewed_session"
+LLM_SKIP_MISSING_API_KEY = "missing_api_key"
+LLM_SKIP_HISTORICAL_SIGNAL_DATE = "historical_signal_date"
+LLM_SKIP_RUNNER_EXCEPTION = "runner_exception"
+LLM_SKIP_PUBLICATION_FAILED = "publication_failed"
+# Why a publication reused a stored model answer instead of calling.
+LLM_REUSED_STORED_RUN = "reused_stored_run"
+LLM_REUSED_IDENTICAL_PROMPT = "reused_identical_prompt"
+
+
+@dataclass
+class LlmShadowRun:
+    """Opt-in request for the LLM shadow arm, plus its in-memory outcome.
+
+    Only ``routine`` passes one to ``generate_picks``; ``picks``, ``daily``,
+    and every dry-run path leave it out, so they never call the model.
+    ``today`` and ``runner``/``transport`` are test seams; ``today`` defaults to
+    the machine-local ``date.today()``.
+
+    ``outcome`` is ``not_attempted``, ``called`` (a fresh record was built),
+    ``reused`` (a stored run for this snapshot, model, and prompt version was
+    republished without a call), or ``skipped`` (see ``skip_reason``; nothing
+    was stored and nothing was sent).
+    """
+
+    today: date | None = None
+    runner: Callable[..., LlmStrategyRunRecord] | None = None
+    transport: object | None = None
+    outcome: str = "not_attempted"
+    reuse_reason: str | None = None
+    reused_from_run_id: int | None = None
+    skip_reason: str | None = None
+    skip_detail: str | None = None
+    pilot_name: str | None = None
+    signal_date: date | None = None
+    record: LlmStrategyRunRecord | None = None
+
+    def skip(self, reason: str, detail: str | None = None) -> None:
+        self.outcome = "skipped"
+        self.skip_reason = reason
+        self.skip_detail = detail
+        self.record = None
 
 MARKET_CONTEXT_NOTES = {
     date(2026, 5, 21): "political_shock_session",
@@ -435,6 +494,22 @@ def _ranked_candidate_rows(
     return result
 
 
+def _ranking_weights(settings: Settings, as_of: date) -> Weights:
+    """The momentum/volume weights ranking uses for ``as_of``."""
+    pilot_state = get_strategy_pilot_state(settings)
+    if (
+        pilot_state is not None
+        and pilot_state["status"] == "active"
+        and as_of >= date.fromisoformat(str(pilot_state["started_signal_date"]))
+    ):
+        return Weights(
+            date=as_of,
+            momentum_weight=float(pilot_state["momentum_weight"]),
+            volume_weight=float(pilot_state["volume_weight"]),
+        )
+    return get_weights_as_of(settings, as_of) or default_weights(as_of)
+
+
 def _compute_ranked_candidate_rows(
     settings: Settings,
     as_of: date,
@@ -445,19 +520,7 @@ def _compute_ranked_candidate_rows(
     snapshot_id = get_latest_snapshot_id(settings, as_of)
     if snapshot_id is None:
         return [], signals, None
-    pilot_state = get_strategy_pilot_state(settings)
-    if (
-        pilot_state is not None
-        and pilot_state["status"] == "active"
-        and as_of >= date.fromisoformat(str(pilot_state["started_signal_date"]))
-    ):
-        weights = Weights(
-            date=as_of,
-            momentum_weight=float(pilot_state["momentum_weight"]),
-            volume_weight=float(pilot_state["volume_weight"]),
-        )
-    else:
-        weights = get_weights_as_of(settings, as_of) or default_weights(as_of)
+    weights = _ranking_weights(settings, as_of)
     latest_prices = {bar.ticker: bar for bar in get_prices_for_date(settings, as_of)}
     snapshots = {item.ticker: item for item in get_market_snapshots_for_date(settings, as_of)}
     history_by_ticker = group_bars_by_ticker(get_recent_price_history(settings, as_of, bars=4))
@@ -556,7 +619,14 @@ def generate_picks(
     dry_run: bool = False,
     ranking_context: RankingContext | None = None,
     selection_strategy: str | None = None,
+    llm_shadow: LlmShadowRun | None = None,
 ) -> list[PickRow]:
+    if llm_shadow is not None:
+        llm_shadow.signal_date = as_of
+        llm_shadow.pilot_name = llm_pilot_name(settings.llm_model, PROMPT_VERSION)
+        if dry_run:
+            llm_shadow.skip(LLM_SKIP_DRY_RUN)
+            llm_shadow = None
     ensure_base_state(settings, as_of, dry_run=dry_run)
     if not dry_run:
         pilot_state = ensure_bucketed_default_pilot(settings, as_of)
@@ -565,6 +635,8 @@ def generate_picks(
         pilot_state = dict(state_row) if state_row is not None else None
     ranked, signals, snapshot_id = _ranked_candidate_rows(settings, as_of, ranking_context)
     pilot_applies = _pilot_applies_to_signal_date(pilot_state, as_of)
+    if llm_shadow is not None and (not signals or snapshot_id is None):
+        llm_shadow.skip(LLM_SKIP_EMPTY_BASKET)
     if not signals:
         if not dry_run and snapshot_id is not None:
             coverage = signal_window_coverage(settings, as_of)
@@ -617,37 +689,279 @@ def generate_picks(
             for rank, pick in enumerate(ranked, start=1)
         }
         coverage = signal_window_coverage(settings, as_of)
-        if pilot_applies:
-            replace_picks_and_strategy_pilot_baskets(
+        target_trade_date = next_trading_session(as_of)
+        # The model is called here, after ranking and before (outside) the
+        # publication transaction; its record is inserted inside it.
+        llm_publication = (
+            _prepare_llm_shadow(
                 settings,
-                rows=limited,
-                target_date=as_of,
+                llm_shadow,
+                ranked=ranked,
+                operational_basket=limited,
                 snapshot_id=snapshot_id,
                 signal_date=as_of,
-                target_trade_date=next_trading_session(as_of),
-                basket_rows=[
-                    {
-                        "strategy": basket_strategy,
-                        "ticker": pick.ticker,
-                        "selection_rank": selection_rank,
-                        "candidate_rank": candidate_ranks[pick.ticker],
-                        "score": pick.score,
-                        "selection_bucket": pick.selection_bucket,
-                    }
-                    for basket_strategy, picks in baskets.items()
-                    for selection_rank, pick in enumerate(picks, start=1)
-                ],
-                signal_window=coverage,
+                target_trade_date=target_trade_date,
             )
+            if llm_shadow is not None
+            else None
+        )
+
+        def publish(shadow: LlmShadowPublication | None) -> None:
+            if pilot_applies:
+                replace_picks_and_strategy_pilot_baskets(
+                    settings,
+                    rows=limited,
+                    target_date=as_of,
+                    snapshot_id=snapshot_id,
+                    signal_date=as_of,
+                    target_trade_date=target_trade_date,
+                    basket_rows=[
+                        {
+                            "strategy": basket_strategy,
+                            "ticker": pick.ticker,
+                            "selection_rank": selection_rank,
+                            "candidate_rank": candidate_ranks[pick.ticker],
+                            "score": pick.score,
+                            "selection_bucket": pick.selection_bucket,
+                        }
+                        for basket_strategy, picks in baskets.items()
+                        for selection_rank, pick in enumerate(picks, start=1)
+                    ],
+                    signal_window=coverage,
+                    llm_shadow=shadow,
+                )
+            else:
+                replace_picks_for_date(
+                    settings,
+                    limited,
+                    as_of,
+                    snapshot_id=snapshot_id,
+                    signal_window=coverage,
+                    llm_shadow=shadow,
+                    target_trade_date=target_trade_date,
+                )
+
+        if llm_publication is None:
+            publish(None)
         else:
-            replace_picks_for_date(
-                settings,
-                limited,
-                as_of,
-                snapshot_id=snapshot_id,
-                signal_window=coverage,
-            )
+            try:
+                publish(llm_publication)
+            except Exception as exc:  # noqa: BLE001 - the shadow arm never blocks quant picks
+                # The failed transaction rolled back as a whole; publish the
+                # operational basket alone. A quant failure raises again here.
+                assert llm_shadow is not None
+                detail = f"{type(exc).__name__}: {exc}"
+                llm_shadow.skip(
+                    LLM_SKIP_PUBLICATION_FAILED,
+                    scrub_secret(detail, settings.openrouter_api_key),
+                )
+                publish(None)
+                # Keep a paid model answer: store the run row alone (insert-once)
+                # so a later same-day snapshot can copy it. Never raise here.
+                if llm_publication.record is not None:
+                    try:
+                        insert_llm_strategy_run(settings, llm_publication.record)
+                        detail += "; run record saved without pilot baskets"
+                    except Exception as save_exc:  # noqa: BLE001
+                        detail += f"; run record not saved: {type(save_exc).__name__}: {save_exc}"
+                    llm_shadow.skip_detail = scrub_secret(detail, settings.openrouter_api_key)
     return limited
+
+
+def _prepare_llm_shadow(
+    settings: Settings,
+    llm_shadow: LlmShadowRun,
+    ranked: list[PickRow],
+    operational_basket: list[PickRow],
+    snapshot_id: int,
+    signal_date: date,
+    target_trade_date: date,
+) -> LlmShadowPublication | None:
+    """Decide whether the LLM shadow arm runs, call it if so, and build its rows.
+
+    Returns None (with ``llm_shadow.skip_reason`` set) when nothing should be
+    stored. Never raises for runner failures: the quant basket must publish.
+    """
+    pilot_name = llm_pilot_name(settings.llm_model, PROMPT_VERSION)
+    llm_shadow.pilot_name = pilot_name
+    if not operational_basket:
+        llm_shadow.skip(LLM_SKIP_EMPTY_BASKET)
+        return None
+    if get_strategy_pilot_sessions(settings, pilot_name, signal_snapshot_id=snapshot_id):
+        llm_shadow.skip(LLM_SKIP_REVIEWED_SESSION)
+        return None
+    stored = get_llm_strategy_run(settings, snapshot_id, settings.llm_model, PROMPT_VERSION)
+    record: LlmStrategyRunRecord | None = None
+    if stored is not None:
+        # Insert-once evidence: republish the stored answer, never call again.
+        llm_shadow.outcome = "reused"
+        llm_shadow.reuse_reason = LLM_REUSED_STORED_RUN
+        llm_shadow.reused_from_run_id = int(stored["id"])
+        status = str(stored["status"])
+        parsed_picks = stored["parsed_picks"]
+        candidate_tickers = list(stored["candidate_tickers"])
+    else:
+        shortlist = ranked[:LLM_SHORTLIST_SIZE]
+        basket_size = len(operational_basket)
+        try:
+            messages = build_rerank_prompt(shortlist, basket_size, signal_date, target_trade_date)
+            current_hash = prompt_hash(messages, response_schema(basket_size))
+        except Exception as exc:  # noqa: BLE001 - the shadow arm never blocks quant picks
+            llm_shadow.skip(LLM_SKIP_RUNNER_EXCEPTION, f"{type(exc).__name__}: {exc}")
+            return None
+        # A same-day re-import is a new snapshot. If it produces the exact same
+        # prompt, copy the earlier model answer instead of re-rolling it.
+        earlier = find_llm_strategy_run_for_prompt(
+            settings, signal_date, settings.llm_model, PROMPT_VERSION, current_hash
+        )
+        if earlier is not None:
+            record = _copied_llm_run_record(earlier, snapshot_id, pilot_name)
+            llm_shadow.outcome = "reused"
+            llm_shadow.reuse_reason = LLM_REUSED_IDENTICAL_PROMPT
+            llm_shadow.reused_from_run_id = int(earlier["id"])
+            llm_shadow.record = record
+            status = record.status
+            parsed_picks = record.parsed_picks
+            candidate_tickers = list(record.candidate_tickers)
+            return _llm_shadow_publication(
+                settings, pilot_name, ranked, operational_basket, signal_date,
+                status, parsed_picks, candidate_tickers, record,
+            )
+        if not settings.openrouter_api_key:
+            llm_shadow.skip(LLM_SKIP_MISSING_API_KEY)
+            return None
+        today = llm_shadow.today or date.today()
+        if target_trade_date <= today:
+            # Forward-only: the call must happen before the target session
+            # (no backfill, and no evening rerun that could see its outcome).
+            llm_shadow.skip(LLM_SKIP_HISTORICAL_SIGNAL_DATE)
+            return None
+        runner = llm_shadow.runner or run_rerank
+        try:
+            record = runner(
+                settings,
+                ranked[:LLM_SHORTLIST_SIZE],
+                len(operational_basket),
+                snapshot_id,
+                signal_date,
+                target_trade_date,
+                pilot_name=pilot_name,
+                transport=llm_shadow.transport,
+            )
+            if not isinstance(record, LlmStrategyRunRecord):
+                raise TypeError(f"runner returned {type(record).__name__}, not LlmStrategyRunRecord")
+            if (
+                record.signal_snapshot_id != snapshot_id
+                or record.model_id != settings.llm_model
+                or record.prompt_version != PROMPT_VERSION
+            ):
+                raise ValueError("runner returned a record for a different snapshot, model, or prompt version")
+        except Exception as exc:  # noqa: BLE001 - the shadow arm never blocks quant picks
+            llm_shadow.skip(
+                LLM_SKIP_RUNNER_EXCEPTION,
+                scrub_secret(f"{type(exc).__name__}: {exc}", settings.openrouter_api_key),
+            )
+            return None
+        llm_shadow.outcome = "called"
+        llm_shadow.record = record
+        status = record.status
+        parsed_picks = record.parsed_picks
+        candidate_tickers = list(record.candidate_tickers)
+
+    return _llm_shadow_publication(
+        settings, pilot_name, ranked, operational_basket, signal_date,
+        status, parsed_picks, candidate_tickers, record,
+    )
+
+
+def _copied_llm_run_record(
+    earlier: Mapping[str, object],
+    snapshot_id: int,
+    pilot_name: str,
+) -> LlmStrategyRunRecord:
+    """A new insert-once row for this snapshot holding an earlier identical-prompt answer.
+
+    ``created_at`` stays the original call time; ``request_params.client``
+    records ``reused_from_run_id`` so the copy is never mistaken for a call.
+    """
+    request_params = dict(earlier["request_params"])
+    request_params["client"] = {
+        **dict(request_params.get("client") or {}),
+        "reused_from_run_id": int(earlier["id"]),
+    }
+    return LlmStrategyRunRecord(
+        signal_snapshot_id=snapshot_id,
+        signal_date=date.fromisoformat(str(earlier["signal_date"])),
+        target_trade_date=date.fromisoformat(str(earlier["target_trade_date"])),
+        model_id=str(earlier["model_id"]),
+        prompt_version=str(earlier["prompt_version"]),
+        prompt_hash=str(earlier["prompt_hash"]),
+        request_params=request_params,
+        candidate_tickers=list(earlier["candidate_tickers"]),
+        status=str(earlier["status"]),
+        pilot_name=pilot_name,
+        raw_response=earlier["raw_response"],
+        parsed_picks=earlier["parsed_picks"],
+        reasoning_text=earlier["reasoning_text"],
+        error_message=earlier["error_message"],
+        prompt_tokens=earlier["prompt_tokens"],
+        completion_tokens=earlier["completion_tokens"],
+        cost_usd=earlier["cost_usd"],
+        latency_ms=earlier["latency_ms"],
+        created_at=str(earlier["created_at"]),
+    )
+
+
+def _llm_shadow_publication(
+    settings: Settings,
+    pilot_name: str,
+    ranked: list[PickRow],
+    operational_basket: list[PickRow],
+    signal_date: date,
+    status: str,
+    parsed_picks: list | None,
+    candidate_tickers: list,
+    record: LlmStrategyRunRecord | None,
+) -> LlmShadowPublication:
+    candidate_ranks = {pick.ticker: rank for rank, pick in enumerate(ranked, start=1)}
+    scores = {pick.ticker: pick.score for pick in ranked}
+    basket_rows: list[dict[str, object]] = [
+        {
+            "strategy": LLM_CONTROL_STRATEGY,
+            "ticker": pick.ticker,
+            "selection_rank": selection_rank,
+            "candidate_rank": candidate_ranks[pick.ticker],
+            "score": pick.score,
+            "selection_bucket": pick.selection_bucket,
+            "strategy_family": STRATEGY_FAMILY_QUANT,
+        }
+        for selection_rank, pick in enumerate(operational_basket, start=1)
+    ]
+    if status == "ok" and parsed_picks:
+        for llm_pick in sorted(parsed_picks, key=lambda item: int(item["rank"])):
+            ticker = str(llm_pick["ticker"])
+            candidate_rank = candidate_ranks.get(ticker)
+            if candidate_rank is None:
+                candidate_rank = (
+                    candidate_tickers.index(ticker) + 1 if ticker in candidate_tickers else 0
+                )
+            basket_rows.append(
+                {
+                    "strategy": LLM_RERANK_STRATEGY,
+                    "ticker": ticker,
+                    "selection_rank": int(llm_pick["rank"]),
+                    "candidate_rank": candidate_rank,
+                    "score": scores.get(ticker, 0.0),
+                    "selection_bucket": LLM_RERANK_STRATEGY,
+                    "strategy_family": STRATEGY_FAMILY_LLM,
+                }
+            )
+    return LlmShadowPublication(
+        pilot_name=pilot_name,
+        weights=_ranking_weights(settings, signal_date),
+        basket_rows=basket_rows,
+        record=record,
+    )
 
 
 def adaptive_default_pick_count(
@@ -965,12 +1279,14 @@ def picks_output(
     as_of: date,
     dry_run: bool = False,
     ranking_context: RankingContext | None = None,
+    llm_shadow: LlmShadowRun | None = None,
 ) -> str:
     picks = generate_picks(
         settings,
         as_of,
         dry_run=dry_run,
         ranking_context=ranking_context,
+        llm_shadow=llm_shadow,
     )
     exposure = adaptive_pick_exposure(
         settings,
@@ -1171,6 +1487,96 @@ def bucketed_strategy_comparison_output(
             "bucketed_only": sorted(bucketed_tickers - score_tickers),
         },
         "selection_note": "Pilot comparison; persisted picks follow the current strategy_pilot selected_strategy.",
+    }
+    return json.dumps(payload, indent=2)
+
+
+def llm_shadow_pilot_output(
+    settings: Settings,
+    signal_date: date,
+    llm_shadow: LlmShadowRun | None = None,
+) -> str:
+    """Read-only report of the LLM shadow pilot for one signal date.
+
+    Shows this snapshot's stored run (reasoning text is stored but not
+    printed) and cumulative paired evidence since the pilot started. A skip
+    reason from ``llm_shadow`` is shown even though nothing was stored.
+    """
+    model_id = settings.llm_model
+    pilot_name = llm_pilot_name(model_id, PROMPT_VERSION)
+    snapshot_id = get_latest_snapshot_id(settings, signal_date)
+    stored = (
+        get_llm_strategy_run(settings, snapshot_id, model_id, PROMPT_VERSION)
+        if snapshot_id is not None
+        else None
+    )
+    skip_reason = None
+    skip_detail = None
+    outcome = None
+    if llm_shadow is not None and llm_shadow.signal_date in (None, signal_date):
+        outcome = llm_shadow.outcome
+        skip_reason = llm_shadow.skip_reason
+        skip_detail = llm_shadow.skip_detail
+    if stored is None:
+        run: dict[str, object] = {
+            "status": "skipped",
+            "skip_reason": skip_reason or ("no_snapshot" if snapshot_id is None else "not_run"),
+        }
+        if skip_detail:
+            run["skip_detail"] = skip_detail
+    else:
+        client = dict(stored["request_params"].get("client") or {})
+        run = {
+            "status": stored["status"],
+            "reused": outcome == "reused",
+            "reuse_reason": llm_shadow.reuse_reason if outcome == "reused" and llm_shadow is not None else None,
+            "reused_from_run_id": client.get("reused_from_run_id"),
+            "picks": [
+                {"ticker": pick["ticker"], "rank": pick["rank"]}
+                for pick in (stored["parsed_picks"] or [])
+            ],
+            "prompt_tokens": stored["prompt_tokens"],
+            "completion_tokens": stored["completion_tokens"],
+            "cost_usd": stored["cost_usd"],
+            "latency_ms": stored["latency_ms"],
+            "finish_reason": client.get("finish_reason"),
+            "error_message": stored["error_message"],
+        }
+        if skip_reason:
+            run["skip_reason"] = skip_reason
+            if skip_detail:
+                run["skip_detail"] = skip_detail
+
+    state = get_strategy_pilot_state_named(settings, pilot_name)
+    if state is None:
+        evidence: dict[str, object] = {"status": "not_started"}
+    else:
+        started = date.fromisoformat(str(state["started_signal_date"]))
+        evaluation = evaluate_llm_shadow_sessions(
+            get_strategy_pilot_sessions(settings, pilot_name, since_signal_date=started)
+        )
+        evidence = {
+            "status": state["status"],
+            "started_signal_date": started.isoformat(),
+            "sessions": evaluation.sessions,
+            "llm_session_wins": evaluation.llm_session_wins,
+            "quant_compounded_return": evaluation.quant_compounded_return,
+            "llm_compounded_return": evaluation.llm_compounded_return,
+            "compounded_edge": evaluation.compounded_edge,
+            "incomplete_sessions": evaluation.incomplete_sessions,
+            "unpaired_sessions": evaluation.unpaired_sessions,
+        }
+    payload = {
+        "shadow": True,
+        "signal_date": signal_date.isoformat(),
+        "target_trade_date": next_trading_session(signal_date).isoformat(),
+        "model_id": model_id,
+        "prompt_version": PROMPT_VERSION,
+        "pilot_name": pilot_name,
+        "signal_snapshot_id": snapshot_id,
+        "run": run,
+        "evidence": evidence,
+        "note": "Shadow evidence only; operational picks are the quant basket.",
     }
     return json.dumps(payload, indent=2)
 

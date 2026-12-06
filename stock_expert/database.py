@@ -8,8 +8,21 @@ from typing import Iterable, Iterator, TypedDict
 
 from stock_expert.config import Settings
 from stock_expert.constants import MIN_DAILY_WIN_RETURN, STRATEGY_FAMILY_QUANT
-from stock_expert.models import LlmStrategyRunRecord, MarketSnapshot, PickRow, PriceBar, SignalRow, Weights
-from stock_expert.pilot import PILOT_NAME, evaluate_pilot_sessions
+from stock_expert.models import (
+    LlmShadowPublication,
+    LlmStrategyRunRecord,
+    MarketSnapshot,
+    PickRow,
+    PriceBar,
+    SignalRow,
+    Weights,
+)
+from stock_expert.pilot import (
+    LLM_PILOT_DECISION_REASON,
+    LLM_PILOT_PREFIX,
+    PILOT_NAME,
+    evaluate_pilot_sessions,
+)
 from stock_expert.signal_window import SignalWindowCoverage
 
 
@@ -775,13 +788,27 @@ def replace_picks_for_date(
     target_date: date,
     snapshot_id: int | None = None,
     signal_window: SignalWindowCoverage | None = None,
+    llm_shadow: LlmShadowPublication | None = None,
+    target_trade_date: date | None = None,
 ) -> None:
     _check_signal_window_date(signal_window, target_date)
+    if llm_shadow is not None and target_trade_date is None:
+        raise ValueError("an llm shadow publication needs the target trade date")
     init_db(settings)
     snapshot_id = snapshot_id or get_latest_snapshot_id(settings, target_date) or create_snapshot_run(settings, target_date, LEGACY_SOURCE, "unknown")
     with connect(settings) as conn:
         _replace_picks_for_snapshot_conn(conn, rows, snapshot_id)
         _publish_signal_window_coverage_conn(conn, snapshot_id, signal_window)
+        if llm_shadow is None:
+            _delete_unreviewed_llm_pilot_baskets_conn(conn, snapshot_id)
+        else:
+            _publish_llm_shadow_conn(
+                conn,
+                llm_shadow,
+                snapshot_id=snapshot_id,
+                signal_date=target_date,
+                target_trade_date=target_trade_date,
+            )
 
 
 def _check_signal_window_date(signal_window: SignalWindowCoverage | None, signal_date: date) -> None:
@@ -919,6 +946,7 @@ def replace_picks_and_strategy_pilot_baskets(
     target_trade_date: date,
     basket_rows: Iterable[dict[str, object]],
     signal_window: SignalWindowCoverage | None = None,
+    llm_shadow: LlmShadowPublication | None = None,
 ) -> None:
     _check_signal_window_date(signal_window, signal_date)
     pick_rows = list(rows)
@@ -934,6 +962,85 @@ def replace_picks_and_strategy_pilot_baskets(
         )
         _replace_picks_for_snapshot_conn(conn, pick_rows, snapshot_id)
         _publish_signal_window_coverage_conn(conn, snapshot_id, signal_window)
+        if llm_shadow is None:
+            _delete_unreviewed_llm_pilot_baskets_conn(conn, snapshot_id)
+        else:
+            _publish_llm_shadow_conn(
+                conn,
+                llm_shadow,
+                snapshot_id=snapshot_id,
+                signal_date=signal_date,
+                target_trade_date=target_trade_date,
+            )
+
+
+def _delete_unreviewed_llm_pilot_baskets_conn(conn: sqlite3.Connection, snapshot_id: int) -> None:
+    """Drop a snapshot's unreviewed LLM pilot baskets when it is republished without them.
+
+    The quant control must equal the published operational basket, so a
+    republish that carries no LLM publication (``picks``, a skip, or the
+    ``publication_failed`` fallback) removes stale LLM baskets. Reviewed
+    baskets are immutable and stay. Run rows and pilot state are untouched.
+    """
+    conn.execute(
+        """
+        DELETE FROM strategy_pilot_picks
+        WHERE signal_snapshot_id = ?
+          AND substr(pilot_name, 1, ?) = ?
+          AND NOT EXISTS (
+              SELECT 1
+              FROM strategy_pilot_sessions AS sessions
+              WHERE sessions.pilot_name = strategy_pilot_picks.pilot_name
+                AND sessions.signal_snapshot_id = strategy_pilot_picks.signal_snapshot_id
+          )
+        """,
+        (snapshot_id, len(LLM_PILOT_PREFIX), LLM_PILOT_PREFIX),
+    )
+
+
+def _publish_llm_shadow_conn(
+    conn: sqlite3.Connection,
+    publication: LlmShadowPublication,
+    snapshot_id: int,
+    signal_date: date,
+    target_trade_date: date,
+) -> None:
+    """Record the LLM shadow pilot inside the caller's publication transaction.
+
+    The run row is insert-once; the pilot state row is created once with this
+    signal date as its start; the pilot baskets replace any unreviewed baskets
+    for this snapshot. Nothing here writes to ``picks``.
+    """
+    if not publication.pilot_name.startswith(LLM_PILOT_PREFIX):
+        raise ValueError(f"not an llm shadow pilot: {publication.pilot_name!r}")
+    if publication.record is not None:
+        if publication.record.signal_snapshot_id != snapshot_id:
+            raise ValueError("llm strategy run belongs to a different snapshot")
+        _insert_llm_strategy_run_conn(conn, publication.record)
+    conn.execute(
+        """
+        INSERT OR IGNORE INTO strategy_pilot_state (
+            pilot_name, status, started_signal_date, momentum_weight,
+            volume_weight, decision_reason
+        )
+        VALUES (?, 'active', ?, ?, ?, ?)
+        """,
+        (
+            publication.pilot_name,
+            signal_date.isoformat(),
+            publication.weights.momentum_weight,
+            publication.weights.volume_weight,
+            LLM_PILOT_DECISION_REASON,
+        ),
+    )
+    _replace_strategy_pilot_baskets_conn(
+        conn,
+        snapshot_id=snapshot_id,
+        signal_date=signal_date,
+        target_trade_date=target_trade_date,
+        basket_rows=publication.basket_rows,
+        pilot_name=publication.pilot_name,
+    )
 
 
 def insert_weights(settings: Settings, row: Weights) -> None:
@@ -1253,6 +1360,7 @@ def _replace_strategy_pilot_baskets_conn(
     signal_date: date,
     target_trade_date: date,
     basket_rows: Iterable[dict[str, object]],
+    pilot_name: str = PILOT_NAME,
 ) -> None:
     reviewed = conn.execute(
         """
@@ -1261,7 +1369,7 @@ def _replace_strategy_pilot_baskets_conn(
         WHERE pilot_name = ? AND signal_snapshot_id = ?
         LIMIT 1
         """,
-        (PILOT_NAME, snapshot_id),
+        (pilot_name, snapshot_id),
     ).fetchone()
     if reviewed is not None:
         raise ValueError(
@@ -1273,7 +1381,7 @@ def _replace_strategy_pilot_baskets_conn(
         DELETE FROM strategy_pilot_picks
         WHERE pilot_name = ? AND signal_snapshot_id = ?
         """,
-        (PILOT_NAME, snapshot_id),
+        (pilot_name, snapshot_id),
     )
     conn.executemany(
         """
@@ -1286,7 +1394,7 @@ def _replace_strategy_pilot_baskets_conn(
         """,
         [
             (
-                PILOT_NAME,
+                pilot_name,
                 snapshot_id,
                 signal_date.isoformat(),
                 target_trade_date.isoformat(),
@@ -1306,6 +1414,7 @@ def _replace_strategy_pilot_baskets_conn(
 def get_strategy_pilot_baskets(
     settings: Settings,
     snapshot_id: int,
+    pilot_name: str = PILOT_NAME,
 ) -> list[sqlite3.Row]:
     init_db(settings)
     with connect(settings) as conn:
@@ -1317,7 +1426,45 @@ def get_strategy_pilot_baskets(
                 WHERE pilot_name = ? AND signal_snapshot_id = ?
                 ORDER BY strategy, selection_rank
                 """,
-                (PILOT_NAME, snapshot_id),
+                (pilot_name, snapshot_id),
+            )
+        )
+
+
+def get_strategy_pilot_state_named(settings: Settings, pilot_name: str) -> sqlite3.Row | None:
+    init_db(settings)
+    with connect(settings) as conn:
+        return conn.execute(
+            "SELECT * FROM strategy_pilot_state WHERE pilot_name = ?",
+            (pilot_name,),
+        ).fetchone()
+
+
+def get_strategy_pilot_sessions(
+    settings: Settings,
+    pilot_name: str,
+    since_signal_date: date | None = None,
+    signal_snapshot_id: int | None = None,
+) -> list[sqlite3.Row]:
+    init_db(settings)
+    where = "WHERE pilot_name = ?"
+    params: list[object] = [pilot_name]
+    if since_signal_date is not None:
+        where += " AND signal_date >= ?"
+        params.append(since_signal_date.isoformat())
+    if signal_snapshot_id is not None:
+        where += " AND signal_snapshot_id = ?"
+        params.append(signal_snapshot_id)
+    with connect(settings) as conn:
+        return list(
+            conn.execute(
+                f"""
+                SELECT *
+                FROM strategy_pilot_sessions
+                {where}
+                ORDER BY signal_date, signal_snapshot_id, strategy
+                """,
+                params,
             )
         )
 
@@ -1573,6 +1720,159 @@ def persist_strategy_pilot_review(
 
 
 def _insert_strategy_pilot_results_conn(
+    conn: sqlite3.Connection,
+    signal_snapshot_id: int,
+    review_date: date,
+    target_prices: dict[str, object],
+) -> bool:
+    """Review every pilot basket stored for the signal snapshot, in the caller's transaction.
+
+    Returns whether the bucketed-default pilot session was newly written; the
+    LLM shadow pilots (one per model and prompt version) are reviewed after it
+    with the same prices and the same immutability rule.
+    """
+    created = _insert_bucketed_pilot_results_conn(
+        conn,
+        signal_snapshot_id=signal_snapshot_id,
+        review_date=review_date,
+        target_prices=target_prices,
+    )
+    _insert_llm_shadow_pilot_results_conn(
+        conn,
+        signal_snapshot_id=signal_snapshot_id,
+        review_date=review_date,
+        target_prices=target_prices,
+    )
+    return created
+
+
+def _insert_llm_shadow_pilot_results_conn(
+    conn: sqlite3.Connection,
+    signal_snapshot_id: int,
+    review_date: date,
+    target_prices: dict[str, object],
+) -> list[str]:
+    """Write LLM shadow pilot outcomes once per pilot and snapshot.
+
+    Shadow pilots get per-strategy session rows only: no promotion or rollback
+    evaluation and no state statistics, so their status stays ``active``.
+    """
+    pilot_names = [
+        str(row["pilot_name"])
+        for row in conn.execute(
+            """
+            SELECT DISTINCT pilot_name
+            FROM strategy_pilot_picks
+            WHERE signal_snapshot_id = ? AND substr(pilot_name, 1, ?) = ?
+            ORDER BY pilot_name
+            """,
+            (signal_snapshot_id, len(LLM_PILOT_PREFIX), LLM_PILOT_PREFIX),
+        )
+    ]
+    reviewed_pilots: list[str] = []
+    for pilot_name in pilot_names:
+        existing_session = conn.execute(
+            """
+            SELECT 1
+            FROM strategy_pilot_sessions
+            WHERE pilot_name = ? AND signal_snapshot_id = ?
+            LIMIT 1
+            """,
+            (pilot_name, signal_snapshot_id),
+        ).fetchone()
+        if existing_session is not None:
+            continue
+        basket_rows = list(
+            conn.execute(
+                """
+                SELECT *
+                FROM strategy_pilot_picks
+                WHERE pilot_name = ? AND signal_snapshot_id = ?
+                ORDER BY strategy, selection_rank
+                """,
+                (pilot_name, signal_snapshot_id),
+            )
+        )
+        for row in basket_rows:
+            price = target_prices.get(str(row["ticker"]))
+            open_price = _pilot_price_value(price, "open_price") if price is not None else None
+            close_price = _pilot_price_value(price, "close_price") if price is not None else None
+            return_pct = None
+            won = None
+            if open_price:
+                return_pct = round((close_price - open_price) / open_price, 6)
+                won = 1 if return_pct >= MIN_DAILY_WIN_RETURN else 0
+            conn.execute(
+                """
+                UPDATE strategy_pilot_picks
+                SET review_date = ?, open_price = ?, close_price = ?,
+                    return_pct = ?, won = ?
+                WHERE pilot_name = ? AND signal_snapshot_id = ?
+                  AND strategy = ? AND ticker = ?
+                """,
+                (
+                    review_date.isoformat(),
+                    open_price,
+                    close_price,
+                    return_pct,
+                    won,
+                    pilot_name,
+                    signal_snapshot_id,
+                    row["strategy"],
+                    row["ticker"],
+                ),
+            )
+        reviewed_rows = list(
+            conn.execute(
+                """
+                SELECT *
+                FROM strategy_pilot_picks
+                WHERE pilot_name = ? AND signal_snapshot_id = ?
+                ORDER BY strategy, selection_rank
+                """,
+                (pilot_name, signal_snapshot_id),
+            )
+        )
+        for strategy in sorted({str(row["strategy"]) for row in reviewed_rows}):
+            strategy_rows = [row for row in reviewed_rows if row["strategy"] == strategy]
+            returns = [
+                float(row["return_pct"])
+                for row in strategy_rows
+                if row["return_pct"] is not None
+            ]
+            pick_count = len(strategy_rows)
+            evaluated_count = len(returns)
+            is_complete = 1 if pick_count > 0 and evaluated_count == pick_count else 0
+            avg_return = round(sum(returns) / evaluated_count, 6) if returns else 0.0
+            wins = sum(1 for value in returns if value >= MIN_DAILY_WIN_RETURN)
+            conn.execute(
+                """
+                INSERT INTO strategy_pilot_sessions (
+                    pilot_name, signal_snapshot_id, signal_date, review_date,
+                    strategy, pick_count, evaluated_count, wins, avg_return,
+                    is_complete, strategy_family
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    pilot_name,
+                    signal_snapshot_id,
+                    strategy_rows[0]["signal_date"],
+                    review_date.isoformat(),
+                    strategy,
+                    pick_count,
+                    evaluated_count,
+                    wins,
+                    avg_return,
+                    is_complete,
+                    strategy_rows[0]["strategy_family"],
+                ),
+            )
+        reviewed_pilots.append(pilot_name)
+    return reviewed_pilots
+
+
+def _insert_bucketed_pilot_results_conn(
     conn: sqlite3.Connection,
     signal_snapshot_id: int,
     review_date: date,
@@ -2083,6 +2383,36 @@ def get_llm_strategy_run(
             WHERE signal_snapshot_id = ? AND model_id = ? AND prompt_version = ?
             """,
             (signal_snapshot_id, model_id, prompt_version),
+        ).fetchone()
+    return None if row is None else _llm_strategy_run_dict(row)
+
+
+def find_llm_strategy_run_for_prompt(
+    settings: Settings,
+    signal_date: date,
+    model_id: str,
+    prompt_version: str,
+    prompt_hash: str,
+    statuses: tuple[str, ...] = ("ok", "invalid"),
+) -> dict[str, object] | None:
+    """Latest run on the signal date that answered the exact same prompt.
+
+    Only model answers (``ok``/``invalid`` by default) qualify: an ``error``
+    run never answered, so a later snapshot may call again.
+    """
+    init_db(settings)
+    placeholders = ", ".join("?" for _ in statuses)
+    with connect(settings) as conn:
+        row = conn.execute(
+            f"""
+            SELECT {_LLM_STRATEGY_RUN_COLUMNS}
+            FROM llm_strategy_runs
+            WHERE signal_date = ? AND model_id = ? AND prompt_version = ?
+              AND prompt_hash = ? AND status IN ({placeholders})
+            ORDER BY id DESC
+            LIMIT 1
+            """,
+            (signal_date.isoformat(), model_id, prompt_version, prompt_hash, *statuses),
         ).fetchone()
     return None if row is None else _llm_strategy_run_dict(row)
 

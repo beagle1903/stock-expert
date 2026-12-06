@@ -33,7 +33,8 @@
 - Uses the latest `signal_date` snapshot to generate picks for the next trading-session `target_trade_date`
 - Multiple same-day imports can coexist; date-based picks use the latest snapshot
 - Supports `--dry-run` for safe comparison runs
-- Persisted picks and pilot basket/session rows carry `strategy_family` (`quant` or `llm`, default `quant`). Every row written today is `quant`; the column prepares the forward-only LLM shadow pilot (GitHub issue #66) and is not part of pick JSON. LLM calls are stored once in the immutable `llm_strategy_runs` table
+- Persisted picks and pilot basket/session rows carry `strategy_family` (`quant` or `llm`, default `quant`). Rows in `picks` are always `quant`; the column is not part of pick JSON. LLM calls are stored once in the immutable `llm_strategy_runs` table
+- `routine` (only) runs the forward-only LLM shadow arm (GitHub issue #66 step 3): after the operational basket is chosen it may call the model outside the transaction, then publishes the run row and an `llm-rerank:<model>:<prompt version>` pilot (quant control = the operational basket, plus `llm_rerank` for an `ok` run) in the same publication transaction. LLM rows never go into `picks`, and a skip or failure never changes or blocks the quant basket. `picks`, `daily`, and `--dry-run` never call the model. See `docs/features/llm-strategy.md`
 - Pick JSON exposes breadth/rolling-evidence `exposure`, `setup_penalty`, `net_adjustment`, and `selection_bucket` so reduced exposure and candidate ranking are visible
 - Pick JSON exposes the selected strategy plus pilot status, completed sessions, session wins, compounded edge, fixed weights, thresholds, and decision reason
 - `routine` reviews the prior pilot session before persisting current picks, so a triggered rollback applies without an extra session

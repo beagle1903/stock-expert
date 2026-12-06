@@ -37,6 +37,10 @@ class CliRoutineTests(unittest.TestCase):
         window_check = patch("stock_expert.cli.published_signal_window", return_value=None)
         window_check.start()
         self.addCleanup(window_check.stop)
+        # And for the LLM shadow report; CliLlmShadowRoutineTests covers it.
+        llm_report = patch("stock_expert.cli.llm_shadow_pilot_output", return_value="llm shadow")
+        self.llm_shadow_pilot_output = llm_report.start()
+        self.addCleanup(llm_report.stop)
 
     def test_parser_rejects_midday_routine(self) -> None:
         parser = cli.build_parser()
@@ -336,6 +340,7 @@ class CliRoutineTests(unittest.TestCase):
                     self.settings,
                     cli.date(2026, 4, 21),
                     ranking_context=ANY,
+                    llm_shadow=ANY,
                 ),
             ],
         )
@@ -349,6 +354,19 @@ class CliRoutineTests(unittest.TestCase):
         self.assertIn("Pick List:", output)
         self.assertIn("Review:", output)
         self.assertIn("Score-Ranked vs Bucketed Review Comparison:", output)
+        self.assertIn("LLM Shadow Pilot:", output)
+        self.assertLess(
+            output.index("Score-Ranked vs Bucketed Review Comparison:"),
+            output.index("LLM Shadow Pilot:"),
+        )
+        self.assertLess(output.index("LLM Shadow Pilot:"), output.index("Downside Risk Diagnostic:"))
+        llm_shadow = picks_output.call_args.kwargs["llm_shadow"]
+        self.assertIsInstance(llm_shadow, services.LlmShadowRun)
+        self.llm_shadow_pilot_output.assert_called_once_with(
+            self.settings,
+            cli.date(2026, 4, 21),
+            llm_shadow=llm_shadow,
+        )
         self.assertIn("Downside Risk Diagnostic:", output)
         self.assertNotIn("No-Chase", output)
         self.assertNotIn("requested_date", output)
@@ -385,7 +403,7 @@ class CliRoutineTests(unittest.TestCase):
         market_context_output.assert_called_once_with(friday)
         daily_summary.assert_called_once_with(self.settings, friday, ranking_context=ANY)
         review_output.assert_called_once_with(self.settings, friday, ranking_context=ANY)
-        picks_output.assert_called_once_with(self.settings, friday, ranking_context=ANY)
+        picks_output.assert_called_once_with(self.settings, friday, ranking_context=ANY, llm_shadow=ANY)
         header = json.loads(stdout.getvalue().split("\n\n", 1)[0])
         self.assertEqual(header["routine_date"], "2026-11-06")
         self.assertEqual(header["requested_date"], "2026-11-07")

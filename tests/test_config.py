@@ -116,8 +116,8 @@ class LlmSettingsTests(unittest.TestCase):
         settings = self._settings()
         self.assertEqual(settings.llm_model, DEFAULT_LLM_MODEL)
         self.assertEqual(DEFAULT_LLM_MODEL, "nvidia/nemotron-3.5-super-vl:free")
-        self.assertEqual(settings.llm_timeout_seconds, 60.0)
-        self.assertEqual(settings.llm_max_tokens, 4000)
+        self.assertEqual(settings.llm_timeout_seconds, 120.0)
+        self.assertEqual(settings.llm_max_tokens, 16000)
         self.assertEqual(settings.llm_max_attempts, 3)
         self.assertEqual(settings.llm_deadline_seconds, 180.0)
         self.assertIsNone(settings.openrouter_api_key)
@@ -165,12 +165,12 @@ class LlmSettingsTests(unittest.TestCase):
 
     def test_invalid_or_out_of_range_values_warn_and_use_defaults(self) -> None:
         cases = (
-            ("STOCK_EXPERT_LLM_TIMEOUT_SECONDS", "soon", "llm_timeout_seconds", 60.0),
-            ("STOCK_EXPERT_LLM_TIMEOUT_SECONDS", "0", "llm_timeout_seconds", 60.0),
-            ("STOCK_EXPERT_LLM_TIMEOUT_SECONDS", "121", "llm_timeout_seconds", 60.0),
-            ("STOCK_EXPERT_LLM_TIMEOUT_SECONDS", "nan", "llm_timeout_seconds", 60.0),
-            ("STOCK_EXPERT_LLM_MAX_TOKENS", "-1", "llm_max_tokens", 4000),
-            ("STOCK_EXPERT_LLM_MAX_TOKENS", "1.5", "llm_max_tokens", 4000),
+            ("STOCK_EXPERT_LLM_TIMEOUT_SECONDS", "soon", "llm_timeout_seconds", 120.0),
+            ("STOCK_EXPERT_LLM_TIMEOUT_SECONDS", "0", "llm_timeout_seconds", 120.0),
+            ("STOCK_EXPERT_LLM_TIMEOUT_SECONDS", "121", "llm_timeout_seconds", 120.0),
+            ("STOCK_EXPERT_LLM_TIMEOUT_SECONDS", "nan", "llm_timeout_seconds", 120.0),
+            ("STOCK_EXPERT_LLM_MAX_TOKENS", "-1", "llm_max_tokens", 16000),
+            ("STOCK_EXPERT_LLM_MAX_TOKENS", "1.5", "llm_max_tokens", 16000),
             ("STOCK_EXPERT_LLM_MAX_ATTEMPTS", "many", "llm_max_attempts", 3),
             ("STOCK_EXPERT_LLM_MAX_ATTEMPTS", "6", "llm_max_attempts", 3),
             ("STOCK_EXPERT_LLM_DEADLINE_SECONDS", "-5", "llm_deadline_seconds", 180.0),

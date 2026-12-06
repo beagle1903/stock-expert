@@ -10,8 +10,8 @@ STRATEGY_FAMILIES = (STRATEGY_FAMILY_QUANT, STRATEGY_FAMILY_LLM)
 # STOCK_EXPERT_LLM_MODEL; a free model may be rate limited, may log prompts, and
 # can be retired, so a model change means a new model_id in llm_strategy_runs.
 DEFAULT_LLM_MODEL = "nvidia/nemotron-3.5-super-vl:free"
-DEFAULT_LLM_TIMEOUT_SECONDS = 60.0
-DEFAULT_LLM_MAX_TOKENS = 4000
+DEFAULT_LLM_TIMEOUT_SECONDS = 120.0
+DEFAULT_LLM_MAX_TOKENS = 16000
 DEFAULT_LLM_MAX_ATTEMPTS = 3
 DEFAULT_LLM_DEADLINE_SECONDS = 180.0
 # Upper bounds: larger configured values warn and fall back to the defaults.
