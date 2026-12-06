@@ -64,6 +64,23 @@
 
 ## Active Enhancement
 
+- GitHub issue #66 (LLM strategy mode) step 1 is on `llm-strategy-schema`:
+  schema only. `picks`, `strategy_pilot_picks`, and `strategy_pilot_sessions`
+  carry `strategy_family` (`quant` today; existing rows backfill to `quant`),
+  and the new immutable, insert-once `llm_strategy_runs` table records each
+  LLM call without any API key. The LLM arm is a forward-only shadow pilot:
+  quant ranking, picks, reviews, pilot evaluation, CLI output, and API
+  responses are unchanged. Steps 2-4 (LLM client, shadow pilot arm in the
+  signal-publication transaction, review and Evidence Console) are pending.
+  Step 3 constraints from the strategy review: keep LLM baskets out of
+  `picks` (its key, delete, review, and API reads have no family filter);
+  give the LLM arm its own `pilot_name` and state row instead of sharing
+  `bucketed-default-v1`, and derive session `strategy_family` from the
+  basket; call OpenRouter outside the publication transaction and retry
+  before the insert (an `error` row is permanent for that key); keep
+  `--dry-run` offline; consider a `BEFORE DELETE` trigger and a stored
+  prompt-hash mismatch error on rerun.
+
 - GitHub issue #45 (signal windows silently span missing sessions) is on
   `signal-window-gaps`. Each persisted publication records its
   signal-window coverage, and a gap is shown as degraded evidence in CLI
