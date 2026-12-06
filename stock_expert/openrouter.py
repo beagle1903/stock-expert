@@ -69,21 +69,45 @@ def scrub_secret(text: str | None, api_key: str | None) -> str | None:
     return _KEY_PATTERN.sub(_REDACTED, text)
 
 
+_READ_CHUNK_BYTES = 64 * 1024
+
+
+def _read_bounded(stream, ends_at: float, clock: Callable[[], float] = time.monotonic) -> bytes:
+    """Read ``stream`` to EOF, raising TimeoutError once ``ends_at`` passes.
+
+    ``urlopen(timeout=...)`` only bounds socket inactivity, so a body delivered
+    in slow chunks could otherwise outlive the attempt timeout and deadline.
+    """
+    chunks: list[bytes] = []
+    while True:
+        if clock() >= ends_at:
+            raise TimeoutError("response body not received before the attempt timeout")
+        chunk = stream.read1(_READ_CHUNK_BYTES) if hasattr(stream, "read1") else stream.read(_READ_CHUNK_BYTES)
+        if not chunk:
+            return b"".join(chunks)
+        chunks.append(chunk)
+
+
 def urllib_transport(
     url: str,
     headers: Mapping[str, str],
     body: bytes,
     timeout: float,
 ) -> tuple[int, Mapping[str, str], str]:
-    """Default transport. HTTP error statuses are returned, network errors raise."""
+    """Default transport. HTTP error statuses are returned, network errors raise.
+
+    ``timeout`` bounds the whole attempt (connect plus reading the body), not
+    only socket inactivity.
+    """
+    ends_at = time.monotonic() + timeout
     request = urllib.request.Request(url, data=body, headers=dict(headers), method="POST")
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
-            text = response.read().decode("utf-8", errors="replace")
+            text = _read_bounded(response, ends_at).decode("utf-8", errors="replace")
             return int(response.status), dict(response.headers.items()), text
     except urllib.error.HTTPError as exc:
         try:
-            text = exc.read().decode("utf-8", errors="replace")
+            text = _read_bounded(exc, ends_at).decode("utf-8", errors="replace")
         except Exception:  # noqa: BLE001 - body is best effort
             text = ""
         response_headers = dict(exc.headers.items()) if exc.headers is not None else {}
@@ -260,6 +284,15 @@ def _call_chat_completion(
         else:
             last_latency = int(round((clock() - started) * 1000))
             last_raw = text
+            left = remaining()
+            if left is not None and left <= 0:
+                # A transport that ignored its timeout must not stretch the call past the deadline.
+                return error(
+                    f"deadline of {deadline:g}s passed while receiving the response on attempt {attempt}",
+                    attempts=attempt,
+                    raw=text,
+                    latency=last_latency,
+                )
             if status_code in RETRYABLE_STATUS_CODES:
                 last_message = f"HTTP {status_code} on attempt {attempt}: {_snippet(text)}"
                 delay = _retry_delay(response_headers, attempt)

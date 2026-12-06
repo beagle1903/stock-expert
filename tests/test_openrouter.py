@@ -9,6 +9,7 @@ from stock_expert.openrouter import (
     DEFAULT_SEED,
     MAX_RETRY_AFTER_SECONDS,
     OPENROUTER_CHAT_COMPLETIONS_URL,
+    _read_bounded,
     call_chat_completion,
     json_schema_response_format,
 )
@@ -301,6 +302,41 @@ class CallChatCompletionTests(unittest.TestCase):
         self.assertEqual(result.attempts, 1)
         self.assertEqual(sleeps, [])
         self.assertIn("deadline", result.error_message)
+
+    def test_success_received_after_deadline_is_error(self) -> None:
+        clock = FakeClock()
+
+        def trickling_transport(url, headers, body, timeout):
+            clock.advance(timeout + 1.0)  # ignored its timeout while reading the body
+            return 200, {}, success_body()
+
+        result = call(trickling_transport, deadline=5.0, timeout=60.0, clock=clock)
+        self.assertEqual(result.status, "error")
+        self.assertEqual(result.attempts, 1)
+        self.assertIn("while receiving the response", result.error_message)
+
+    def test_bounded_read_stops_slow_chunked_body(self) -> None:
+        now = [0.0]
+
+        def clock() -> float:
+            return now[0]
+
+        class SlowStream:
+            def read1(self, size: int) -> bytes:
+                now[0] += 0.03  # a chunk every 30 ms, never idle long enough to trip the socket timeout
+                return b"x"
+
+        with self.assertRaises(TimeoutError):
+            _read_bounded(SlowStream(), ends_at=0.1, clock=clock)
+
+        class FastStream:
+            def __init__(self) -> None:
+                self.parts = [b"ab", b"cd", b""]
+
+            def read1(self, size: int) -> bytes:
+                return self.parts.pop(0)
+
+        self.assertEqual(_read_bounded(FastStream(), ends_at=10.0, clock=clock), b"abcd")
 
     def test_attempts_and_timeout_are_clamped(self) -> None:
         transport = FakeTransport([urllib.error.URLError("down")] * 9)

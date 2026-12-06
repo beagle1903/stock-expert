@@ -51,7 +51,10 @@ new `model_id`; stored rows are never edited.
   provider error bodies are not retried.
 - Total deadline: before each attempt the remaining budget is checked, and the
   per-attempt timeout is `min(timeout, remaining)`. A retry wait that would end
-  at or past the deadline is skipped and the call returns an `error`.
+  at or past the deadline is skipped and the call returns an `error`. The
+  default transport reads the body in chunks and stops once the attempt
+  timeout passes (socket timeouts alone only bound inactivity), and a response
+  that arrives after the deadline is an `error` even if it is a valid 200.
 - `http.client.HTTPException` (for example `IncompleteRead`) counts as a
   retried network error. Any other exception from the transport becomes a
   non-retried `error`.
