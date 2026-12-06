@@ -1,9 +1,21 @@
 from __future__ import annotations
 
+import math
 import os
 import subprocess
-from dataclasses import dataclass
+import sys
+from dataclasses import dataclass, field
 from pathlib import Path
+
+from stock_expert.constants import (
+    DEFAULT_LLM_DEADLINE_SECONDS,
+    DEFAULT_LLM_MAX_ATTEMPTS,
+    DEFAULT_LLM_MAX_TOKENS,
+    DEFAULT_LLM_MODEL,
+    DEFAULT_LLM_TIMEOUT_SECONDS,
+    MAX_LLM_MAX_ATTEMPTS,
+    MAX_LLM_TIMEOUT_SECONDS,
+)
 
 
 @dataclass(frozen=True)
@@ -25,6 +37,14 @@ class Settings:
     near_cutoff_max_rank: int = 20
     missed_top_mover_limit: int = 12
     near_cutoff_missed_mover_slots: int = 5
+    llm_model: str = DEFAULT_LLM_MODEL
+    llm_timeout_seconds: float = DEFAULT_LLM_TIMEOUT_SECONDS
+    llm_max_tokens: int = DEFAULT_LLM_MAX_TOKENS
+    llm_max_attempts: int = DEFAULT_LLM_MAX_ATTEMPTS
+    llm_deadline_seconds: float = DEFAULT_LLM_DEADLINE_SECONDS
+    # Optional secret: absent means the LLM arm is unavailable. Excluded from repr
+    # so it never reaches logs; it is never persisted.
+    openrouter_api_key: str | None = field(default=None, repr=False)
 
 
 def _sanitize_branch_name(branch_name: str) -> str:
@@ -85,6 +105,53 @@ def _default_db_path(base_dir: Path, data_dir: Path) -> Path:
     return data_dir / f"stock_expert_{sanitized}.db"
 
 
+def _env_text(name: str) -> str | None:
+    value = os.environ.get(name, "").strip()
+    return value or None
+
+
+def _warn_setting(name: str, raw: str, rule: str, default: object) -> None:
+    # Only the key name and its non-secret numeric text are printed, never the API key.
+    print(
+        f"warning: ignoring {name}={raw!r} ({rule}); using default {default}",
+        file=sys.stderr,
+    )
+
+
+def _env_bounded_int(name: str, default: int, maximum: int | None = None) -> int:
+    """Positive int from the environment; bad or out-of-range values warn and fall back."""
+    raw = _env_text(name)
+    if raw is None:
+        return default
+    rule = "must be a positive integer" + (f" <= {maximum}" if maximum is not None else "")
+    try:
+        value = int(raw)
+    except ValueError:
+        _warn_setting(name, raw, rule, default)
+        return default
+    if value <= 0 or (maximum is not None and value > maximum):
+        _warn_setting(name, raw, rule, default)
+        return default
+    return value
+
+
+def _env_bounded_seconds(name: str, default: float, maximum: float | None = None) -> float:
+    """Positive seconds from the environment; bad or out-of-range values warn and fall back."""
+    raw = _env_text(name)
+    if raw is None:
+        return default
+    rule = "must be a positive number of seconds" + (f" <= {maximum:g}" if maximum is not None else "")
+    try:
+        value = float(raw)
+    except ValueError:
+        _warn_setting(name, raw, rule, default)
+        return default
+    if not math.isfinite(value) or value <= 0 or (maximum is not None and value > maximum):
+        _warn_setting(name, raw, rule, default)
+        return default
+    return value
+
+
 def get_settings() -> Settings:
     base_dir = Path(__file__).resolve().parent.parent
     _load_dotenv(base_dir)
@@ -94,4 +161,16 @@ def get_settings() -> Settings:
         base_dir=base_dir,
         data_dir=data_dir,
         db_path=_default_db_path(base_dir, data_dir),
+        llm_model=_env_text("STOCK_EXPERT_LLM_MODEL") or DEFAULT_LLM_MODEL,
+        llm_timeout_seconds=_env_bounded_seconds(
+            "STOCK_EXPERT_LLM_TIMEOUT_SECONDS", DEFAULT_LLM_TIMEOUT_SECONDS, MAX_LLM_TIMEOUT_SECONDS
+        ),
+        llm_max_tokens=_env_bounded_int("STOCK_EXPERT_LLM_MAX_TOKENS", DEFAULT_LLM_MAX_TOKENS),
+        llm_max_attempts=_env_bounded_int(
+            "STOCK_EXPERT_LLM_MAX_ATTEMPTS", DEFAULT_LLM_MAX_ATTEMPTS, MAX_LLM_MAX_ATTEMPTS
+        ),
+        llm_deadline_seconds=_env_bounded_seconds(
+            "STOCK_EXPERT_LLM_DEADLINE_SECONDS", DEFAULT_LLM_DEADLINE_SECONDS
+        ),
+        openrouter_api_key=_env_text("OPENROUTER_API_KEY"),
     )
