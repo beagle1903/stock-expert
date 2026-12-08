@@ -109,3 +109,19 @@ class LlmStrategyRunRecord:
     cost_usd: float | None = None
     latency_ms: int | None = None
     created_at: str | None = None
+
+
+@dataclass(frozen=True)
+class LlmShadowPublication:
+    """LLM shadow pilot rows published inside the signal-publication transaction.
+
+    ``record`` is a fresh LLM call to insert once (None when a stored run is
+    reused). ``basket_rows`` hold the quant control rows and, for an ``ok``
+    run, the llm re-rank rows. They go to ``strategy_pilot_picks`` only,
+    never to ``picks``.
+    """
+
+    pilot_name: str
+    weights: Weights
+    basket_rows: list
+    record: LlmStrategyRunRecord | None = None

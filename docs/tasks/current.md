@@ -64,24 +64,42 @@
 
 ## Active Enhancement
 
-- GitHub issue #66 (LLM strategy mode) step 2 is on `llm-openrouter-client`:
+- GitHub issue #66 (LLM strategy mode) step 3 is on `llm-shadow-pilot`:
+  `routine` (only) runs the forward-only shadow arm. After the operational
+  basket is chosen it calls `run_rerank` outside the transaction on the top
+  30 ranked candidates, then publishes the `llm_strategy_runs` row and an
+  `llm-rerank:<model>:<prompt version>` pilot (quant control plus
+  `llm_rerank` for an `ok` run) in the signal-publication transaction. Skip
+  reasons (`missing_api_key`, `empty_basket`, `historical_signal_date`,
+  `reviewed_session`, `runner_exception`, `publication_failed`) store
+  nothing; a stored run is reused without a call, and a same-day
+  re-import with an identical prompt copies the earlier `ok`/`invalid`
+  answer into a new row (`reused_identical_prompt`) instead of re-rolling. Review writes the LLM
+  pilot sessions in the same transaction (no promotion logic), and
+  `routine` prints `LLM Shadow Pilot:`. Step 4 (web API and Evidence
+  Console for the LLM pilot) is pending. See
+  `docs/features/llm-strategy.md`.
+  Known follow-ups: `upsert_signals` commits before the model call (up to
+  180 s), so the pre-existing two-transaction split between signals and the
+  publication is wider; the LLM pilot state weights are metadata read at
+  publication time, not inputs to the model; "today" in the forward-only
+  guard is the machine-local date, not Istanbul time.
+
+- GitHub issue #66 step 2 (merged) was `llm-openrouter-client`:
   a stdlib OpenRouter client (`stock_expert/openrouter.py`), LLM settings
   (`STOCK_EXPERT_LLM_MODEL`, default `nvidia/nemotron-3.5-super-vl:free`;
   optional `OPENROUTER_API_KEY`; timeout, max-tokens, attempt, and
   total-deadline knobs that warn and fall back to defaults when invalid),
   and `stock_expert/llm_strategy.py` with the `rerank-v1` prompt, strict
   response schema, validator, and `run_rerank`, which returns an unsaved
-  `LlmStrategyRunRecord` after in-call retries. Nothing calls it yet, so
-  routine, review, picks, CLI, and API behavior are unchanged. See
+  `LlmStrategyRunRecord` after in-call retries. See
   `docs/features/llm-strategy.md`. Step 1 (merged to `main`) was schema
   only: `picks`, `strategy_pilot_picks`, and `strategy_pilot_sessions`
   carry `strategy_family` (`quant` today; existing rows backfill to `quant`),
   and the new immutable, insert-once `llm_strategy_runs` table records each
   LLM call without any API key. The LLM arm is a forward-only shadow pilot:
   quant ranking, picks, reviews, pilot evaluation, CLI output, and API
-  responses are unchanged. Steps 3-4 (shadow pilot arm in the
-  signal-publication transaction, review and Evidence Console) are pending.
-  Step 3 constraints from the strategy review: keep LLM baskets out of
+  responses are unchanged. Step 3 constraints from the strategy review: keep LLM baskets out of
   `picks` (its key, delete, review, and API reads have no family filter);
   give the LLM arm its own `pilot_name` and state row instead of sharing
   `bucketed-default-v1`, and derive session `strategy_family` from the
