@@ -1,0 +1,2 @@
+# Dev/CI-only tools. Runtime stays stdlib-only; this is not needed to run Stock Expert.
+coverage==7.18.0

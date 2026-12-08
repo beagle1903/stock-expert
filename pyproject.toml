@@ -10,3 +10,13 @@ stocks = "stock_expert.cli:main"
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
+
+[tool.coverage.run]
+# Source code only. Listing source dirs also reports files no test imports, at 0%.
+source = ["stock_expert", "scripts", ".claude/skills/bist"]
+omit = ["tests/*", "*/.venv/*", "*/venv/*", "*/node_modules/*", ".claude/worktrees/*"]
+
+[tool.coverage.report]
+fail_under = 84
+show_missing = true
+skip_covered = false
