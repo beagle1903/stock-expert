@@ -19,7 +19,7 @@
 - `.claude/skills/bist/`: Claude Code `/bist` skill for the desktop app's built-in browser pane; `publish_capture.py` validates and publishes a saved capture, then the skill runs `routine`
 - `.claude/skills/routine/`, `.claude/skills/console/`, `.claude/skills/refresh-data/`: Claude Code operator skills for the persisted routine, the web app launch with its watchdog, and the validated CSV refresh with Data & Runs handoff
 - `.claude/agents/se-*.md`: Claude Code project subagents (`se-explore`, `se-implement`, `se-strategy-review`, `se-ui-review`)
-- `.github/workflows/ci.yml`: pull-request and `main` checks for the Python suite plus frontend tests and production build
+- `.github/workflows/ci.yml`: pull-request and `main` checks for the Python suite under a `coverage.py` line-coverage gate (`fail_under` in `pyproject.toml`) plus frontend tests and production build
 - `frontend/`: React/Vite Evidence Console with live persisted APIs for all Evidence Console panels
 - `frontend/src/data/dashboardRepository.ts`: dashboard adapter for the latest persisted review, historical review summaries, selected review detail, and captured missed-mover evidence
 - `frontend/src/data/strategyPlaybackViewModel.mjs`: explicit partial and unavailable playback evidence messaging

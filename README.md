@@ -74,6 +74,18 @@ Run these from the repo root.
 python.exe -m unittest discover -s tests -v
 ```
 
+### Coverage
+
+`coverage.py` is a dev-only dependency; runtime stays stdlib-only. Install it once, then run the suite under it:
+
+```powershell
+python.exe -m pip install -r requirements-dev.txt
+python.exe -m coverage run -m unittest discover -s tests
+python.exe -m coverage report
+```
+
+The threshold lives in `[tool.coverage.report] fail_under` in `pyproject.toml`, and CI enforces the same value. The frontend has no coverage gate.
+
 ## Data
 
 - SQLite: `data/stock_expert.db` on `main`; branch-specific DBs on non-`main` branches unless `STOCK_EXPERT_DB_PATH` is set

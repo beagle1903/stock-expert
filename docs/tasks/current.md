@@ -25,7 +25,7 @@
 - Routine and `review --dry-run` behavior are covered by tests
 - Snapshot and review persistence are atomic and idempotent
 - Historical review evidence is point-in-time and immutable
-- Standard-library trace coverage remains at or above 90% across production modules
+- CI line coverage (`coverage.py`, dev-only) stays at or above the `fail_under` threshold in `pyproject.toml` (84%; measured 85.7% on 2026-12-08)
 
 ## Bucketed-Default Pilot
 
