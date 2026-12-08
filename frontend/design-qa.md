@@ -90,3 +90,15 @@ Snapshot #100 / AKSEN comparison as the current data source.
   selected detail into view.
 
 final result: passed
+
+## LLM Pilot (issue #66 step 4)
+
+- `?view=llm` places run detail before the session history up to 1180px,
+  not 820px: at 834px the side-by-side history column was too narrow. The
+  breakpoint lives in `styles.css` and `LLM_DETAIL_FIRST_QUERY`
+  (`llmPilotViewModel.mjs`); a frontend test keeps them in sync.
+- Seven nav items exceed short desktop viewports, so the sidebar scrolls
+  vertically and compacts items below 820px of height; check that Data &
+  Runs is reachable at 1440x700 and 1366x650.
+- Session history uses `aria-current` row buttons like Reviews and
+  Snapshots.

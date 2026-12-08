@@ -4,12 +4,13 @@ GitHub issue #66. The LLM arm is a forward-only shadow pilot: a model re-ranks
 the quant shortlist and its basket is recorded as immutable evidence. It never
 replaces operational picks.
 
-Status: steps 1 (schema, `llm_strategy_runs`) and 2 (client, settings,
-prompt, validation) are on `main`. Step 3 (the shadow pilot arm in `routine`,
-its review, and the `LLM Shadow Pilot:` routine section) is on
-`llm-shadow-pilot`. Step 4 (web API and Evidence Console) is pending; the API
-reads still filter on `bucketed-default-v1`, so LLM pilot rows are not served
-yet.
+Status: steps 1 (schema, `llm_strategy_runs`), 2 (client, settings,
+prompt, validation), and 3 (the shadow pilot arm in `routine`, its review,
+and the `LLM Shadow Pilot:` routine section) are on `main`. Step 4 (read-only
+web API and the Evidence Console `LLM Pilot` view) is on
+`llm-evidence-console`. The bucketed pilot reads (`/api/strategy-evidence`,
+playback) still filter on `bucketed-default-v1`; LLM pilots are served only
+by the endpoints below.
 
 ## Configuration
 
@@ -235,3 +236,94 @@ comparison:
   (LLM minus quant), `incomplete_sessions` (both arms present, one
   incomplete), and `unpaired_sessions` (quant control only, for example after
   an `invalid` or `error` run).
+
+## Web API and Evidence Console (step 4)
+
+Read-only loaders in `stock_expert/llm_pilot_api.py`, routed by
+`stock_expert/web_api.py`. They read `strategy_pilot_state`,
+`strategy_pilot_picks`, `strategy_pilot_sessions`, `llm_strategy_runs`, and
+`snapshot_runs` only: no ranking, no network, and no writes beyond the
+idempotent `init_db` every web loader runs.
+
+### `GET /api/llm-pilot?pilot=<name>`
+
+Returns `{"llmPilot": {...}}`:
+
+- `pilots`: every `llm-rerank:` state row (`name`, `modelId`,
+  `promptVersion`, `status`, `startedSignalDate`, `isConfigured`), newest
+  start first. `isConfigured` means the name equals
+  `llm_pilot_name(settings.llm_model, PROMPT_VERSION)`.
+- `selectedPilot`: the `pilot` query parameter when given (an unknown name
+  returns 404 `{"error": "LLM pilot not found."}`); otherwise the configured
+  pilot if it has a state row; otherwise the most recently started one (ties
+  by name). With no LLM pilot at all the response is 200 with `pilots: []`,
+  `selectedPilot: null`, `evidence: null`, and `sessions: []`.
+- `evidence`: `startedSignalDate`, `sessions`, `llmSessionWins`,
+  `quantCompoundedReturn`, `llmCompoundedReturn`, `compoundedEdge`,
+  `incompleteSessions`, `unpairedSessions`, computed with
+  `evaluate_llm_shadow_sessions` over sessions since the pilot start, so the
+  numbers equal the routine's `LLM Shadow Pilot:` evidence.
+- `sessions`: one row per `llm_strategy_runs` row of the pilot's model and
+  prompt version, newest signal date first, at most `sessionLimit` (60);
+  `totalSessions` is the visible count before the bound. Each row has
+  `runId`, `signalSnapshotId`, `signalDate`, `targetTradeDate`,
+  `reviewDate` (null until reviewed), `runStatus`, `reusedFromRunId`,
+  `pairStatus`, and `quant`/`llm` arm summaries (`pickCount`,
+  `evaluatedCount`, `wins`, `avgReturn`, `isComplete`; `avgReturn` null and
+  `isComplete` false before review; the arm is null when it has no basket).
+- `pairStatus`: `awaiting_review` (both baskets, not reviewed), `complete` /
+  `incomplete` (reviewed, both arms, same rule as the evaluation), or
+  `unpaired` (no LLM basket because the run was `invalid` or `error`, or a
+  reviewed session without an LLM session). An unreviewed `unpaired` row is
+  shown as such because its LLM arm can never appear; the evidence
+  `unpairedSessions` counter only counts reviewed sessions.
+
+Which runs are listed:
+
+- Only runs whose snapshot holds baskets in this pilot. A run record saved
+  alone after `publication_failed` is not listed.
+- A reviewed snapshot is always listed.
+- An unreviewed snapshot is listed only when it is the latest operational
+  (`daily_csv`/`legacy`) snapshot for its signal date (the snapshot review
+  will price) and that signal date has no persisted review yet (no
+  `review_runs` row with that `as_of_date` and no session of this pilot on
+  that date). Review identity is unique on signal/review dates and a rerun
+  returns early, so a later same-day snapshot published after the review can
+  never be reviewed. Such superseded baskets (an older same-day snapshot
+  after a re-import, with or without the LLM arm, or a snapshot published
+  after its signal date was reviewed) are hidden. The run stays reachable by
+  id with `superseded: true`.
+
+### `GET /api/llm-pilot/runs/{runId}`
+
+Returns `{"llmRun": {...}}` with `runId`, `pilotName`, `modelId`,
+`promptVersion`, `promptHash`, `status`, `createdAt`, `signalSnapshotId`,
+`signalDate`, `targetTradeDate`, `reviewDate`, `promptTokens`,
+`completionTokens`, `costUsd`, `latencyMs`, `finishReason`, `attempts`,
+`reusedFromRunId`, `superseded` (true when the run's snapshot holds pilot
+baskets that will never be reviewed, by the listing rule above),
+`errorMessage`, `llmPicks` (`rank`, `ticker`,
+`rationale`, `candidateRank`, `quantScore`, `returnPct`, `won`),
+`quantControl` (`selectionRank`, `ticker`, `returnPct`, `won`) from the pilot
+baskets, `reasoningText`, and `candidateTickers`. Malformed stored JSON
+degrades to empty lists, and boolean values are never read as integer ids or
+attempt counts. A non-integer, non-positive,
+or unknown id returns 404 `{"error": "LLM run not found."}`.
+
+Hidden: `raw_response`, the request `messages`, and the rest of
+`request_params` are never returned (only `finish_reason`, `attempts`, and
+`reused_from_run_id` from its `client` object). No key is ever stored.
+
+### Evidence Console
+
+`LLM Pilot` (`?view=llm`, `frontend/src/components/LlmPilotView.tsx`) shows a
+persistent "Shadow evidence only" notice, a pilot selector when more than one
+pilot exists, the paired-evidence KPIs (LLM wins, both compounded returns,
+and the edge show `—` until there is at least one complete paired session),
+a bounded session history list (the same `aria-current` row buttons as
+Reviews and Snapshots), and
+the selected run: signal date and target trade date, LLM and quant control
+tables, call metadata (a free call's cost shows as `$0.00`), unreviewed returns
+as `Pending`, a "Stored model output, not a recommendation." caption under
+the LLM table, a notice for superseded runs, and the stored reasoning in a collapsed `Stored model reasoning` disclosure. See
+`docs/features/dashboard.md`.
