@@ -60,4 +60,5 @@ ignored `.test_tmp/`, polls liveness plus direct/proxied dashboard endpoints,
 rejects empty/duplicate/repair-snapshot baskets and port drift, scans newly
 logged runtime errors, and persists a pass/fail operator summary with likely
 cause and log tails. Production uses a 20-second interval; automated tests must
-explicitly opt into shortened timing.
+explicitly opt into shortened timing with `STOCK_EXPERT_WATCHDOG_ALLOW_SHORT=1`
+(never set it for an operator run).
