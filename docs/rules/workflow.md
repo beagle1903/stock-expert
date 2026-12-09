@@ -2,6 +2,12 @@
 
 Canonical standing rules. Not optional. Not feature-only.
 
+## Docs And Memory
+
+- Feature specs and implementation detail go in `docs/features/` or `docs/context/`.
+- `memory.md` holds only one-line invariants, decisions, and gotchas that are expensive to rediscover, each pointing to an issue or doc. No changelog, no spec paragraphs.
+- Delete superseded or untrue `memory.md` entries instead of marking them; keep it under ~150 lines.
+
 ## Pull Requests
 
 - After every completed development task, commit on a short topic branch, push, and open a GitHub pull request.
