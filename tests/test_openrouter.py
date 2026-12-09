@@ -343,7 +343,32 @@ class CallChatCompletionTests(unittest.TestCase):
         result = call(transport, max_attempts=9, timeout=999.0)
         self.assertEqual(result.attempts, 5)
         self.assertEqual(len(transport.calls), 5)
-        self.assertEqual(transport.calls[0]["timeout"], 120.0)
+        self.assertEqual(transport.calls[0]["timeout"], 300.0)
+
+    def test_deadline_is_clamped_for_directly_constructed_settings(self) -> None:
+        clock = FakeClock()
+
+        def slow_transport(url, headers, body, timeout):
+            clock.advance(timeout)
+            raise TimeoutError("timed out")
+
+        result = call(slow_transport, max_attempts=5, deadline=10_000.0, timeout=999.0, clock=clock)
+        self.assertEqual(result.status, "error")
+        # 300 s first attempt, then the clamped 420 s deadline leaves ~120 s minus the backoff.
+        self.assertEqual(result.attempts, 2)
+        self.assertIn("deadline of 420s", result.error_message)
+        self.assertLessEqual(clock.now - 100.0, 420.0 + 1.0)
+
+    def test_deadline_within_cap_is_unchanged(self) -> None:
+        clock = FakeClock()
+
+        def slow_transport(url, headers, body, timeout):
+            clock.advance(timeout)
+            raise TimeoutError("timed out")
+
+        result = call(slow_transport, deadline=50.0, timeout=999.0, clock=clock)
+        self.assertEqual(result.status, "error")
+        self.assertIn("deadline of 50s", result.error_message)
 
     def test_provider_error_in_200_body_is_error(self) -> None:
         transport = FakeTransport([(200, {}, '{"error": {"code": 400, "message": "nope"}}')])

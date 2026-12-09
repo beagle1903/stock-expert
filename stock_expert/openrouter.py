@@ -17,7 +17,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from typing import Callable, Mapping
 
-from stock_expert.constants import MAX_LLM_MAX_ATTEMPTS, MAX_LLM_TIMEOUT_SECONDS
+from stock_expert.constants import MAX_LLM_DEADLINE_SECONDS, MAX_LLM_MAX_ATTEMPTS, MAX_LLM_TIMEOUT_SECONDS
 
 OPENROUTER_CHAT_COMPLETIONS_URL = "https://openrouter.ai/api/v1/chat/completions"
 OPENROUTER_APP_TITLE = "stock-expert"
@@ -239,6 +239,8 @@ def _call_chat_completion(
     # Defensive bounds for directly constructed settings; config already warns on these.
     max_attempts = min(max_attempts, MAX_LLM_MAX_ATTEMPTS)
     timeout = min(timeout, MAX_LLM_TIMEOUT_SECONDS)
+    if deadline is not None:
+        deadline = min(deadline, MAX_LLM_DEADLINE_SECONDS)
 
     send = transport or urllib_transport
     body = json.dumps({**request_params, "messages": messages}, sort_keys=True).encode("utf-8")
