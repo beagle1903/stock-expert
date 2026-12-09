@@ -51,6 +51,7 @@ Persisted evidence is immutable and is not rebuilt when the calendar changes:
 - Review 18 (signal 2026-04-23, review 2026-04-24, 0 picks) was recorded when 2026-04-23 was treated as a session. Under the current calendar a review for 2026-04-24 resolves to signal 2026-04-22, so review 18 is no longer reachable by date lookup. The 2026-04-22 basket was never reviewed.
 - No snapshots exist for 2026-10-16 to 2026-10-29, so the 2026-10-29 closure changes no stored basket.
 - **A persisted `review --date 2026-04-24` or historical `routine --date 2026-04-24` is refused.** Under the current calendar that date resolves to signal 2026-04-22, whose 10-pick basket has no review. A persisted run would add a 2026-04-22 → 2026-04-24 review, overwrite the 2026-04-24 `weights` row that review 18 wrote, become the newest review in the Evidence Console, and shift later candidate-outcome windows. A historical `routine` would also import today's live CSVs as a 2026-04-24 snapshot. `review --date 2026-04-24 --dry-run` still works for inspection.
+- Review 136 (signal 2026-11-06, review 2026-11-07) is a known bad session. A Saturday 2026-11-07 `routine` (before `routine` resolved non-session dates) stored snapshot 176 under that non-session date, so review 136 measures the signal day's own close, not the 2026-11-09 trade. The baskets from snapshots 174 and 176 have no review, and `review --date 2026-11-09` is refused by the guard below.
 
 ## Review evidence guard
 
