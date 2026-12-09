@@ -19,6 +19,7 @@ import {
 import { dashboardBootKind } from "./data/dashboardViewModel.mjs";
 import { dashboardRepository } from "./data/dashboardRepository";
 import { llmPilotRepository } from "./data/llmPilotRepository";
+import { sessionCoverageRepository } from "./data/sessionCoverageRepository";
 import { snapshotHistoryRepository } from "./data/snapshotHistoryRepository";
 import { strategyEvidenceRepository } from "./data/strategyEvidenceRepository";
 import { playbackNotices } from "./data/strategyPlaybackViewModel.mjs";
@@ -39,6 +40,7 @@ import {
 } from "./data/strategyEvidenceViewModel.mjs";
 import { LlmPilotView } from "./components/LlmPilotView";
 import { RoutineLauncher } from "./components/RoutineLauncher";
+import { SessionCoveragePanel } from "./components/SessionCoveragePanel";
 import type {
   DashboardData,
   MissedMover,
@@ -53,6 +55,7 @@ import type { StrategyPlayback } from "./domain/strategyPlayback";
 import type { SnapshotDetail, SnapshotHistoryItem } from "./domain/snapshotHistory";
 import { useDashboard } from "./hooks/useDashboard";
 import { useLlmPilot } from "./hooks/useLlmPilot";
+import { useSessionCoverage } from "./hooks/useSessionCoverage";
 import { useSnapshotHistory } from "./hooks/useSnapshotHistory";
 import { useStrategyEvidence } from "./hooks/useStrategyEvidence";
 
@@ -1310,13 +1313,20 @@ function DiagnosticsView({
   );
 }
 
-function RunsView({ data, reload }: {
+function RunsView({ data, reload, coverage }: {
   data: DashboardData;
   reload: () => Promise<void>;
+  coverage: ReturnType<typeof useSessionCoverage>;
 }) {
   return (
     <div className="runs-view">
       <RoutineLauncher onComplete={reload} />
+      <SessionCoveragePanel
+        coverage={coverage.coverage}
+        status={coverage.status}
+        error={coverage.error}
+        onRetry={() => void coverage.reload()}
+      />
       <section className="panel run-summary-panel">
         <p className="eyebrow">Displayed persisted evidence</p>
         <h2>Snapshot #{data.snapshot.id}</h2>
@@ -1344,6 +1354,7 @@ export function App() {
     activeView === "snapshots",
   );
   const llmPilot = useLlmPilot(llmPilotRepository, activeView === "llm");
+  const sessionCoverage = useSessionCoverage(sessionCoverageRepository, activeView === "runs");
   const [selectedTicker, setSelectedTicker] = useState("");
   const [selectedReviewId, setSelectedReviewId] = useState<number | null>(null);
   const [selectedReview, setSelectedReview] = useState<ReviewSummary | null>(null);
@@ -1510,8 +1521,8 @@ export function App() {
         />
       );
     }
-    if (activeView === "runs") return <RunsView data={data} reload={async () => {
-      await Promise.all([reload(), strategyEvidence.reload()]);
+    if (activeView === "runs") return <RunsView data={data} coverage={sessionCoverage} reload={async () => {
+      await Promise.all([reload(), strategyEvidence.reload(), sessionCoverage.reload()]);
     }} />;
     if (!selectedPick) return <StatusView kind="empty" onRetry={() => void reload()} />;
 

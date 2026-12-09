@@ -41,6 +41,10 @@ class CliRoutineTests(unittest.TestCase):
         llm_report = patch("stock_expert.cli.llm_shadow_pilot_output", return_value="llm shadow")
         self.llm_shadow_pilot_output = llm_report.start()
         self.addCleanup(llm_report.stop)
+        # And for the session-coverage read; CliSessionCoverageTests covers it.
+        coverage_check = patch("stock_expert.cli.routine_session_coverage_warnings", return_value=[])
+        coverage_check.start()
+        self.addCleanup(coverage_check.stop)
 
     def test_parser_rejects_midday_routine(self) -> None:
         parser = cli.build_parser()

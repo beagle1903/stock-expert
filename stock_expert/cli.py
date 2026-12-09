@@ -14,6 +14,7 @@ from stock_expert.services import (
     ReviewEvidenceConflict,
     bucketed_strategy_comparison_output,
     check_review_evidence,
+    coverage_output,
     daily_summary,
     downside_risk_output,
     ensure_bucketed_default_pilot,
@@ -22,6 +23,8 @@ from stock_expert.services import (
     picks_output,
     published_signal_window,
     review_output,
+    routine_session_coverage_warnings,
+    session_coverage,
 )
 from stock_expert.signal_window import signal_window_warning
 from stock_expert.trading_calendar import (
@@ -138,6 +141,22 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     routine_parser.add_argument("--data-dir", default="data", help="Directory containing the four live csv files")
+    coverage_parser = subparsers.add_parser(
+        "coverage",
+        help="Read-only report of missing sessions, unreviewed baskets, and non-session snapshots",
+    )
+    coverage_parser.add_argument(
+        "--date",
+        dest="as_of",
+        default=date.today().isoformat(),
+        help="As-of date in YYYY-MM-DD format, default is today",
+    )
+    coverage_parser.add_argument(
+        "--from",
+        dest="start",
+        default=None,
+        help="Start date in YYYY-MM-DD format, default is the earliest operational snapshot",
+    )
     return parser
 
 
@@ -233,6 +252,16 @@ def main() -> int:
             print(f"import-daily-folder: {exc}", file=sys.stderr)
             return 1
         return 0
+    if args.command == "coverage":
+        try:
+            as_of = date.fromisoformat(args.as_of)
+            start = date.fromisoformat(args.start) if args.start else None
+            report = session_coverage(settings, as_of, start)
+        except ValueError as exc:
+            print(f"coverage: {exc}", file=sys.stderr)
+            return 1
+        print(coverage_output(report))
+        return 0
     if args.command == "routine":
         requested = date.fromisoformat(args.as_of)
         # A weekend or holiday run holds the previous session's close, so it
@@ -290,6 +319,14 @@ def main() -> int:
         except ReviewEvidenceConflict as exc:
             print(f"{args.command}: {exc}", file=sys.stderr)
             return 1
+        # Read-only gap warnings (issue #44): a missing previous session or an
+        # unreviewed older basket. They never change the review or the picks.
+        try:
+            coverage_warnings = routine_session_coverage_warnings(settings, as_of)
+        except Exception as exc:  # evidence only; never stop the routine
+            coverage_warnings = [f"session coverage check failed ({type(exc).__name__}: {exc}); continuing."]
+        for coverage_warning in coverage_warnings:
+            print(f"{args.command}: {coverage_warning}", file=sys.stderr)
         # Opt-in LLM shadow arm (issue #66): only the routine passes this, so
         # `picks`, `daily`, and dry runs never call the model.
         llm_shadow = LlmShadowRun()
