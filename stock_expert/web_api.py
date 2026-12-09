@@ -47,6 +47,7 @@ from stock_expert.services import (
     market_context_for_dates,
     rank_candidates,
     rolling_candidate_diagnostics,
+    session_coverage,
 )
 from stock_expert.trading_calendar import (
     calendar_coverage_warnings,
@@ -277,6 +278,40 @@ def _comparison_payload(selected: Any, prior: Any | None) -> dict[str, Any]:
             "skippedMalformedCount": int(selected["skipped_malformed_count"])
             - int(prior["skipped_malformed_count"]),
         },
+    }
+
+
+def load_session_coverage(settings: Settings, as_of: date, start: date | None = None) -> dict[str, Any]:
+    """Session coverage payload for the Data & Runs view; never ranks."""
+    coverage = session_coverage(settings, as_of, start)
+    summary = coverage.summary
+    return {
+        "asOf": coverage.as_of.isoformat(),
+        "start": coverage.start.isoformat() if coverage.start else None,
+        "summary": {
+            "missingSessions": summary["missing_sessions"],
+            "unreviewedBaskets": summary["unreviewed_baskets"],
+            "pendingBaskets": summary["pending_baskets"],
+            "supersededBaskets": summary["superseded_baskets"],
+            "nonSessionBaskets": summary["non_session_baskets"],
+            "nonSessionSnapshots": summary["non_session_snapshots"],
+        },
+        "missingSessions": [day.isoformat() for day in coverage.missing_sessions],
+        "unreviewedBaskets": [
+            {
+                "snapshotId": basket.snapshot_id,
+                "signalDate": basket.signal_date.isoformat(),
+                "targetTradeDate": basket.target_trade_date.isoformat(),
+                "reason": basket.reason,
+                "newestSnapshotHasNoPicks": basket.newest_snapshot_has_no_picks,
+            }
+            for basket in coverage.unreviewed_baskets
+        ],
+        "nonSessionSnapshots": [
+            {"snapshotId": item.snapshot_id, "snapshotDate": item.snapshot_date.isoformat()}
+            for item in coverage.non_session_snapshots
+        ],
+        "calendarWarnings": list(coverage.calendar_warnings),
     }
 
 
@@ -1454,6 +1489,22 @@ class RoutineApiHandler(BaseHTTPRequestHandler):
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": "LLM run not found."})
                     return
                 self._send_json(HTTPStatus.OK, {"llmRun": llm_run})
+                return
+            if parsed.path == "/api/coverage":
+                params = parse_qs(parsed.query)
+                as_of_value = params.get("date", [None])[0]
+                start_value = params.get("from", [None])[0]
+                try:
+                    as_of = date.fromisoformat(as_of_value) if as_of_value else date.today()
+                    start = date.fromisoformat(start_value) if start_value else None
+                except ValueError as exc:
+                    raise RoutineRequestError("date and from must use YYYY-MM-DD format.") from exc
+                if start is not None and start > as_of:
+                    raise RoutineRequestError("from must not be after date.")
+                self._send_json(
+                    HTTPStatus.OK,
+                    {"coverage": load_session_coverage(self.server.settings, as_of, start)},
+                )
                 return
             if parsed.path == "/api/picks/latest":
                 self._send_json(HTTPStatus.OK, {"dashboard": load_latest_picks(self.server.settings)})

@@ -32,6 +32,7 @@ from stock_expert.database import (
     init_db,
     insert_llm_strategy_run,
     insert_weights,
+    load_session_coverage_inputs,
     persist_review_bundle,
     persist_strategy_pilot_review,
     replace_picks_and_strategy_pilot_baskets,
@@ -53,6 +54,11 @@ from stock_expert.pilot import (
     evaluate_llm_shadow_sessions,
     llm_pilot_name,
     operational_strategy,
+)
+from stock_expert.session_coverage import (
+    SessionCoverage,
+    assess_session_coverage,
+    routine_coverage_warnings,
 )
 from stock_expert.signal_window import (
     SIGNAL_WINDOW_BARS,
@@ -2114,3 +2120,72 @@ def review_output(
         },
     }
     return json.dumps(payload, indent=2)
+
+
+def session_coverage(settings: Settings, as_of: date, start: date | None = None) -> SessionCoverage:
+    """Read-only session coverage report; never imports, ranks, or reviews."""
+    if start is not None and start > as_of:
+        raise ValueError(
+            f"coverage start {start.isoformat()} is after the as-of date {as_of.isoformat()}"
+        )
+    inputs = load_session_coverage_inputs(settings, start, as_of)
+    return assess_session_coverage(
+        as_of,
+        start,
+        inputs["snapshots"],
+        inputs["reviewed_snapshot_ids"],
+        inputs["legacy_reviewed_signal_dates"],
+    )
+
+
+def routine_session_coverage_warnings(settings: Settings, routine_date: date) -> list[str]:
+    """Warnings the routine prints after its review step; reads only."""
+    inputs = load_session_coverage_inputs(settings, None, routine_date)
+    return routine_coverage_warnings(
+        routine_date,
+        inputs["snapshots"],
+        inputs["reviewed_snapshot_ids"],
+        inputs["legacy_reviewed_signal_dates"],
+    )
+
+
+def coverage_output(coverage: SessionCoverage) -> str:
+    summary = coverage.summary
+    lines = [
+        f"Session coverage as of {coverage.as_of.isoformat()}"
+        + (f" from {coverage.start.isoformat()}" if coverage.start else " (no operational snapshots)"),
+        "",
+        "Summary:",
+        f"  missing sessions: {summary['missing_sessions']}",
+        f"  unreviewed baskets: {summary['unreviewed_baskets']}",
+        f"  pending baskets: {summary['pending_baskets']}",
+        f"  superseded baskets: {summary['superseded_baskets']}",
+        f"  non-session baskets: {summary['non_session_baskets']}",
+        f"  non-session snapshots: {summary['non_session_snapshots']}",
+        "",
+        "Missing sessions (no operational snapshot, before the as-of date):",
+    ]
+    lines.extend(f"  {day.isoformat()}" for day in coverage.missing_sessions)
+    if not coverage.missing_sessions:
+        lines.append("  none")
+    lines.extend(["", "Baskets without a review:"])
+    for basket in coverage.unreviewed_baskets:
+        lines.append(
+            f"  snapshot {basket.snapshot_id}: signal date {basket.signal_date.isoformat()}, "
+            f"target trade date {basket.target_trade_date.isoformat()}, {basket.reason}"
+            + (" (newest snapshot for the signal date has no picks)" if basket.newest_snapshot_has_no_picks else "")
+        )
+    if not coverage.unreviewed_baskets:
+        lines.append("  none")
+    lines.extend(["", "Non-session snapshots (stored under a weekend or holiday):"])
+    lines.extend(
+        f"  snapshot {item.snapshot_id}: {item.snapshot_date.isoformat()}"
+        for item in coverage.non_session_snapshots
+    )
+    if not coverage.non_session_snapshots:
+        lines.append("  none")
+    lines.extend(["", "Calendar warnings:"])
+    lines.extend(f"  {warning}" for warning in coverage.calendar_warnings)
+    if not coverage.calendar_warnings:
+        lines.append("  none")
+    return "\n".join(lines)

@@ -19,6 +19,7 @@ python.exe -m stock_expert import-daily-folder --folder data\20260414   # --fold
 python.exe -m stock_expert refresh-investing-csvs
 python.exe -m stock_expert daily --date 2026-04-14
 python.exe -m stock_expert picks --date 2026-04-14
+python.exe -m stock_expert coverage --date 2026-04-14   # read-only: missing sessions, unreviewed baskets, non-session snapshots
 ```
 
 Tests (unittest, no pytest):
@@ -54,7 +55,7 @@ Environment: `STOCK_EXPERT_DB_PATH` (also settable in `.env`) overrides the DB; 
   - Operational picks and both pilot baskets share one signal-publication transaction.
   - `--dry-run` must not write picks, signals, weights, or review rows.
 - Default DB is `data/stock_expert.db` on `main`; non-`main` branches get branch-specific DBs unless `STOCK_EXPERT_DB_PATH` is set.
-- `web_api.py` is a loopback-only adapter. Read endpoints (`/api/picks/latest`, `/api/reviews/*`, `/api/strategy-evidence`, `/api/strategy-playback/{id}`, `/api/snapshots/*`) never invoke ranking. The only mutating surface is Data & Runs, which shells out to `python -m stock_expert routine`.
+- `web_api.py` is a loopback-only adapter. Read endpoints (`/api/picks/latest`, `/api/reviews/*`, `/api/strategy-evidence`, `/api/strategy-playback/{id}`, `/api/snapshots/*`, `/api/coverage`) never invoke ranking. The only mutating surface is Data & Runs, which shells out to `python -m stock_expert routine`.
 - Frontend layering: `src/domain/*` types → `src/data/*Repository.ts` (HTTP adapters) and `*ViewModel.mjs` (pure, unit-tested by `frontend/tests`) → `src/hooks/*` → `App.tsx`. Components consume view models, never Python/SQLite concerns. `scripts/dev.mjs` + `scripts/watchdog.mjs` own process start/reuse, pid/log files in `.test_tmp/`, and a ≥5-minute post-boot health observation.
 - UI direction (see `frontend/AGENTS.md`): dark Evidence Console, select-and-inspect, only show metrics backed by persisted entities; no order execution, live quotes, portfolios, forecasts, or target prices.
 

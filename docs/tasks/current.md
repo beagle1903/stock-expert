@@ -64,6 +64,18 @@
 
 ## Active Enhancement
 
+- GitHub issue #44 (session coverage report) is on `session-coverage-report`:
+  a read-only `coverage` CLI command, `GET /api/coverage`, and a "Session
+  coverage" panel in Data & Runs list trading sessions with no operational
+  snapshot before the report date, pick-owning baskets with no review
+  (reason `unreviewed`, `pending`, `superseded` against the newest
+  operational snapshot review reads, or `non_session`, with signal and
+  target trade dates kept distinct), operational snapshots stored under non-session dates, and
+  calendar warnings. `routine` adds at most two stderr warnings after its
+  review step: a missing previous-session snapshot and an unreviewed latest
+  reviewable basket; a failing check only prints a warning. Review, ranking,
+  picks, and stdout are unchanged. See
+  `docs/features/session-coverage.md`.
 - GitHub issue #66 (LLM strategy mode) step 4 is on `llm-evidence-console`:
   read-only `GET /api/llm-pilot` (pilot list, selected pilot, paired
   evidence matching `LLM Shadow Pilot:`, and up to 60 published run

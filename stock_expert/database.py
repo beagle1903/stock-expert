@@ -23,6 +23,7 @@ from stock_expert.pilot import (
     PILOT_NAME,
     evaluate_pilot_sessions,
 )
+from stock_expert.session_coverage import CoverageSnapshot
 from stock_expert.signal_window import SignalWindowCoverage
 
 
@@ -2191,6 +2192,58 @@ def _operational_snapshot_dates_conn(conn: sqlite3.Connection, as_of: date, limi
             (as_of.isoformat(), limit),
         )
     ]
+
+
+class SessionCoverageInputs(TypedDict):
+    snapshots: list[CoverageSnapshot]
+    reviewed_snapshot_ids: set[int]
+    legacy_reviewed_signal_dates: set[date]
+
+
+def load_session_coverage_inputs(settings: Settings, start: date | None, end: date) -> SessionCoverageInputs:
+    """Read-only inputs for ``session_coverage``: plain SELECTs, no writes.
+
+    Only allow-listed operational snapshots are returned; Yahoo and any other
+    source label never appear. Review rows are reported by the snapshot they
+    point at, and older rows without a snapshot id by their signal date.
+    """
+    init_db(settings)
+    where = f"snapshot_date <= ? AND {_OPERATIONAL_SNAPSHOT_SQL}"
+    params: list[object] = [end.isoformat()]
+    if start is not None:
+        where += " AND snapshot_date >= ?"
+        params.append(start.isoformat())
+    with connect(settings) as conn:
+        snapshot_rows = conn.execute(
+            f"""
+            SELECT id,
+                   snapshot_date,
+                   EXISTS (SELECT 1 FROM picks WHERE picks.snapshot_id = snapshot_runs.id) AS has_picks
+            FROM snapshot_runs
+            WHERE {where}
+            ORDER BY snapshot_date, id
+            """,
+            params,
+        ).fetchall()
+        review_rows = conn.execute(
+            "SELECT signal_snapshot_id, as_of_date FROM review_runs"
+        ).fetchall()
+    return {
+        "snapshots": [
+            CoverageSnapshot(
+                snapshot_id=int(row["id"]),
+                snapshot_date=date.fromisoformat(str(row["snapshot_date"])),
+                has_picks=bool(row["has_picks"]),
+            )
+            for row in snapshot_rows
+        ],
+        "reviewed_snapshot_ids": {
+            int(row["signal_snapshot_id"]) for row in review_rows if row["signal_snapshot_id"] is not None
+        },
+        "legacy_reviewed_signal_dates": {
+            date.fromisoformat(str(row["as_of_date"])) for row in review_rows if row["signal_snapshot_id"] is None
+        },
+    }
 
 
 def get_operational_snapshot_dates(settings: Settings, as_of: date, limit: int) -> list[date]:
