@@ -25,6 +25,12 @@ from stock_expert.database import (
     get_signal_window_coverage,
     init_db,
 )
+from stock_expert.llm_pilot_api import (
+    LlmPilotNotFound,
+    load_llm_pilot,
+    load_llm_run,
+    parse_run_id,
+)
 from stock_expert.pilot import (
     PILOT_MIN_BUCKETED_WINS,
     PILOT_NAME,
@@ -1430,6 +1436,24 @@ class RoutineApiHandler(BaseHTTPRequestHandler):
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": "Snapshot not found."})
                     return
                 self._send_json(HTTPStatus.OK, {"snapshot": snapshot})
+                return
+            if parsed.path == "/api/llm-pilot":
+                params = parse_qs(parsed.query)
+                requested_pilot = params.get("pilot", [None])[0]
+                try:
+                    llm_pilot = load_llm_pilot(self.server.settings, requested_pilot)
+                except LlmPilotNotFound:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "LLM pilot not found."})
+                    return
+                self._send_json(HTTPStatus.OK, {"llmPilot": llm_pilot})
+                return
+            if parsed.path.startswith("/api/llm-pilot/runs/"):
+                run_id = parse_run_id(parsed.path.removeprefix("/api/llm-pilot/runs/"))
+                llm_run = load_llm_run(self.server.settings, run_id) if run_id is not None else None
+                if llm_run is None:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "LLM run not found."})
+                    return
+                self._send_json(HTTPStatus.OK, {"llmRun": llm_run})
                 return
             if parsed.path == "/api/picks/latest":
                 self._send_json(HTTPStatus.OK, {"dashboard": load_latest_picks(self.server.settings)})

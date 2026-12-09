@@ -10,6 +10,7 @@ import {
   Database,
   Gauge,
   Pulse,
+  Robot,
   Stack,
   SpinnerGap,
   Star,
@@ -17,6 +18,7 @@ import {
 } from "@phosphor-icons/react";
 import { dashboardBootKind } from "./data/dashboardViewModel.mjs";
 import { dashboardRepository } from "./data/dashboardRepository";
+import { llmPilotRepository } from "./data/llmPilotRepository";
 import { snapshotHistoryRepository } from "./data/snapshotHistoryRepository";
 import { strategyEvidenceRepository } from "./data/strategyEvidenceRepository";
 import { playbackNotices } from "./data/strategyPlaybackViewModel.mjs";
@@ -35,6 +37,7 @@ import {
   evidenceWindowOptions,
   findStrategySummary,
 } from "./data/strategyEvidenceViewModel.mjs";
+import { LlmPilotView } from "./components/LlmPilotView";
 import { RoutineLauncher } from "./components/RoutineLauncher";
 import type {
   DashboardData,
@@ -49,6 +52,7 @@ import type { EvidenceWindow, StrategyEvidence } from "./domain/strategyEvidence
 import type { StrategyPlayback } from "./domain/strategyPlayback";
 import type { SnapshotDetail, SnapshotHistoryItem } from "./domain/snapshotHistory";
 import { useDashboard } from "./hooks/useDashboard";
+import { useLlmPilot } from "./hooks/useLlmPilot";
 import { useSnapshotHistory } from "./hooks/useSnapshotHistory";
 import { useStrategyEvidence } from "./hooks/useStrategyEvidence";
 
@@ -58,6 +62,7 @@ const navigation = [
   { key: "reviews", label: "Reviews", icon: ClipboardText },
   { key: "snapshots", label: "Snapshots", icon: Stack },
   { key: "diagnostics", label: "Strategy Lab", icon: Pulse },
+  { key: "llm", label: "LLM Pilot", icon: Robot },
   { key: "runs", label: "Data & Runs", icon: Database },
 ] as const;
 
@@ -1338,6 +1343,7 @@ export function App() {
     snapshotHistoryRepository,
     activeView === "snapshots",
   );
+  const llmPilot = useLlmPilot(llmPilotRepository, activeView === "llm");
   const [selectedTicker, setSelectedTicker] = useState("");
   const [selectedReviewId, setSelectedReviewId] = useState<number | null>(null);
   const [selectedReview, setSelectedReview] = useState<ReviewSummary | null>(null);
@@ -1446,6 +1452,22 @@ export function App() {
           detailError={snapshotHistory.detailError}
           onSelect={snapshotHistory.selectSnapshot}
           onRetry={() => void snapshotHistory.reload()}
+        />
+      );
+    }
+    if (contentMode === "llm_pilot") {
+      return (
+        <LlmPilotView
+          payload={llmPilot.payload}
+          detail={llmPilot.detail}
+          selectedRunId={llmPilot.selectedRunId}
+          status={llmPilot.status}
+          detailStatus={llmPilot.detailStatus}
+          error={llmPilot.error}
+          detailError={llmPilot.detailError}
+          onSelectRun={llmPilot.selectRun}
+          onSelectPilot={llmPilot.selectPilot}
+          onRetry={() => void llmPilot.reload()}
         />
       );
     }

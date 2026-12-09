@@ -64,7 +64,22 @@
 
 ## Active Enhancement
 
-- GitHub issue #66 (LLM strategy mode) step 3 is on `llm-shadow-pilot`:
+- GitHub issue #66 (LLM strategy mode) step 4 is on `llm-evidence-console`:
+  read-only `GET /api/llm-pilot` (pilot list, selected pilot, paired
+  evidence matching `LLM Shadow Pilot:`, and up to 60 published run
+  sessions with `awaiting_review` / `complete` / `incomplete` / `unpaired`
+  pair status) and `GET /api/llm-pilot/runs/{id}` (call metadata, LLM picks
+  with stored rationales, quant control, stored reasoning; never the raw
+  response or request messages), plus the `LLM Pilot` Evidence Console view
+  (`?view=llm`). Unreviewed snapshots that can never be reviewed
+  (superseded same-day, or published after the signal date was reviewed)
+  are hidden and flagged `superseded` in run detail. See
+  `docs/features/llm-strategy.md` and `docs/features/dashboard.md`.
+  Known follow-up: step 3 could skip the LLM publication when a review
+  already exists for the signal date, since those baskets are never
+  reviewed.
+
+- GitHub issue #66 (LLM strategy mode) step 3 (merged) was `llm-shadow-pilot`:
   `routine` (only) runs the forward-only shadow arm. After the operational
   basket is chosen it calls `run_rerank` outside the transaction on the top
   30 ranked candidates, then publishes the `llm_strategy_runs` row and an
@@ -76,8 +91,7 @@
   re-import with an identical prompt copies the earlier `ok`/`invalid`
   answer into a new row (`reused_identical_prompt`) instead of re-rolling. Review writes the LLM
   pilot sessions in the same transaction (no promotion logic), and
-  `routine` prints `LLM Shadow Pilot:`. Step 4 (web API and Evidence
-  Console for the LLM pilot) is pending. See
+  `routine` prints `LLM Shadow Pilot:`. See
   `docs/features/llm-strategy.md`.
   Known follow-ups: `upsert_signals` commits before the model call (up to
   180 s), so the pre-existing two-transaction split between signals and the
