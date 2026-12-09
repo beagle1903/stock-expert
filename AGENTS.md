@@ -23,6 +23,7 @@ Then as needed: `docs/context/architecture.md`, `docs/context/decisions.md`, `do
 - After every completed development task, including small and docs-only ones, commit, push, and open a GitHub pull request without waiting to be asked; the body has a Summary and a Test plan. Return the PR URL. Only a single obvious typo fix may go straight to `main`.
 - CI (`.github/workflows/ci.yml`) runs the Python suite and the frontend tests and build on every PR and on `main`; keep it green.
 - After every development change, update the relevant Markdown in `docs/features/`, `docs/context/`, `docs/tasks/`, or `memory.md`. Say `DOCS_NOT_NEEDED: <reason>` in the final response only when docs are deliberately unnecessary; `scripts/validate_docs_update.py` enforces this (see `docs/context/docs-stop-hook.md`).
+- Feature specs and implementation detail go in `docs/features/` or `docs/context/`. `memory.md` holds only one-line invariants, decisions, and gotchas, each pointing to an issue or doc; delete superseded entries and keep it under ~150 lines.
 - Do not edit `docs/scratch/*`. Follow the existing structure.
 
 ## Change discipline
