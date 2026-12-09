@@ -21,20 +21,9 @@ Use it to capture information that is expensive to rediscover and likely to matt
 - Key package: `stock_expert/`
 - Main data store: `data/stock_expert.db`
 
-## Canonical Read Order
+## Read Order
 
-When starting work, read these first:
-
-1. `docs/tasks/current.md`
-2. `docs/context/project.md`
-3. `docs/rules/output.md`
-
-Then consult as needed:
-
-- `docs/context/architecture.md`
-- `docs/context/decisions.md`
-- `docs/features/*`
-- `docs/tasks/backlog.md`
+See the read order in `AGENTS.md`; it is the single source of agent instructions.
 
 ## Decisions
 
@@ -102,6 +91,7 @@ Use this section for architecture or workflow decisions that affect future chang
 | 2026-11-14 | The Cursor always-on rules (always PR, always dispatch subagents, roster/cascade/reporting) moved into `docs/rules/workflow.md` and the `CLAUDE.md` "Repo rules" section (GitHub issue #36, step 3). | `CLAUDE.md` is what Claude Code always loads, so it replaces `alwaysApply: true`. The cascade uses the Agent tool's `model` override (`haiku`/`opus`/`sonnet`, then `inherit`); `/code-review` and `/security-review` replace the Cursor "bugbot" wording; the stale "do not start issue #11" line was dropped. |
 | 2026-11-14 | `scripts/validate_docs_update.py` itself reads the `DOCS_NOT_NEEDED` marker from the last assistant entry of the hook's `transcript_path` when `last_assistant_message` is absent or empty, and the tests no longer read `.cursor/` or `.codex/` (GitHub issue #36, step 4). | The transcript fallback was the one capability only the Cursor adapter had, so the Claude Code Stop hook keeps it after the folders go. `tests/test_project_subagents.py` pins the `.claude/agents/` instructions with phrase needles in place of the line-by-line comparison against `.cursor/agents/`; deleting both folders must not break a test. |
 | 2026-11-14 | Docs describe Claude Code as the only operator path: `docs/context/codex-hooks.md` became `docs/context/docs-stop-hook.md`, `codex-commands.md` and `cursor-operator.md` carry a "Historical" banner, and remaining Cursor/Codex text sits in labelled leftover sections (GitHub issue #36, step 5). | Step 6 can delete `.cursor/`, `.codex/`, `plugins/`, and `.agents/` plus those labelled sections without hunting through current-state docs. `docs/superpowers/*` and dated decision/change-log rows stay as written. |
+| 2026-12-09 | `AGENTS.md` is the single source of agent instructions (one read order, delivery workflow, change discipline, tool-neutral subagent policy). `CLAUDE.md` starts with `@AGENTS.md` and holds only skills, hooks, the browser pane, and the `se-*` mapping with model pins, cascade, and reporting. Commands and architecture invariants moved to `docs/conventions.md`; `docs/rules/*.md` became pointers; agent bodies keep only their role. | Four read orders and five copies of the PR rule had drifted. Cursor and Codex read `AGENTS.md` natively, so no `.cursor/` or `.codex/` files are needed. |
 | 2026-11-14 | Deleted the Cursor and Codex overlays (`.cursor/`, `.codex/`, `plugins/`, `.agents/`) and dropped `.codex/` and `.cursor/` from the docs validator's gated and dead-code prefixes (GitHub issue #36, step 6). | Claude Code is the only operator path, so the unmaintained copies were only a source of drift. They remain in git history (the single deletion commit in the step 6 PR); `tests/test_project_skills.py` asserts the four folders stay absent and `tests/test_docs_stop_hook.py` asserts their paths are no longer gated. |
 | 2026-09-16 | GitHub issues remain the requirement tickets; docs record implementation. | Open issues stay the spec until we start them; close, update, or add issues when work ships or the requirement changes. Do not treat `docs/tasks/` as a replacement for the issue. |
 | 2026-09-16 | Project Cursor agents `se-explore`, `se-implement`, `se-strategy-review`, and `se-ui-review` plus always-on routing with a named model cascade. | Keeps delegated work on Stock Expert invariants and reports silent Cursor model swaps instead of assuming the pin ran. |
@@ -140,9 +130,9 @@ Document repeatable ways of doing things in this repo.
 - `D:\miniconda3\python.exe -m unittest discover -s tests -v`
 - Claude Code operator skills (the operator path): `/routine`, `/console`, `/refresh-data`, `/bist` in `.claude/skills/`
 - Claude Code `/bist`: `.claude/skills/bist` (built-in browser pane, `publish_capture.py`, then `routine`, without the web app)
-- Claude Code project subagents: `.claude/agents/se-*.md` (`se-explore` haiku and read-only, `se-implement` inherit, `se-strategy-review` opus, `se-ui-review` sonnet; reviewers have no edit tools)
+- Claude Code project subagents: `.claude/agents/se-*.md` (model pins and fallback cascade in `CLAUDE.md`; reviewers have no edit tools)
 - The Cursor and Codex overlays (`.cursor/`, `.codex/`, `plugins/`, `.agents/`) were removed on 2026-11-14 under GitHub issue #36; recover them from git history (the single deletion commit in the step 6 PR) if ever needed.
-- Standing workflow rules: `docs/rules/workflow.md`
+- Standing workflow rules: `AGENTS.md`
 
 ### Daily CSV Routine
 
@@ -191,11 +181,9 @@ Live files:
 ### Git Workflow
 
 - `main` is the stable branch and should match `origin/main`.
-- Use a short topic branch for non-trivial work. Do not prefix with `codex/`. Do not add `docs/superpowers/` spec or plan files unless the user asks.
 - Keep all related feature changes on the same branch, even when they span model logic, schema, CLI output, tests, docs, memory, and deployment notes.
 - Merge a feature branch back into `main` only after behavior is trusted through tests and any relevant dry-run routine checks.
-- After every completed development task, commit on a topic branch, push, and open a GitHub pull request. Do not wait to be asked. See `docs/rules/workflow.md`.
-- Tiny typo-only edits may still go directly to `main` when the scope is a single obvious typo; everything else needs a PR.
+- Branch, PR, and CI rules: `AGENTS.md` ("Delivery workflow").
 - Push `main` after merges so GitHub remains the backup/source of truth.
 - The old long-running `codex/add-indicators` branch has been merged and removed.
 
@@ -206,11 +194,7 @@ Live files:
 
 ## Repo Conventions
 
-- Keep responses under 300 words.
-- Do not modify `docs/scratch/*` during normal task work.
-- Follow the existing docs and folder structure.
-- Root guidance lives in `AGENTS.md`.
-- Standing workflow (always PR, always project subagents): `docs/rules/workflow.md`.
+- `AGENTS.md` is the single source of agent instructions for every tool; `CLAUDE.md` imports it and adds only Claude Code specifics; commands and architecture invariants live in `docs/conventions.md`. `docs/rules/*.md` are pointers.
 - Feature docs live in `docs/features/`.
 - Claude Code is the operator path. Project skills live in `.claude/skills/` (`/routine`, `/console`, `/refresh-data`, `/bist`) and project subagents in `.claude/agents/`.
 - The docs Stop hook is registered in `.claude/settings.json` and runs `scripts/validate_docs_update.py` (`python "$CLAUDE_PROJECT_DIR/scripts/validate_docs_update.py"`). It gates `.claude/` and `scripts/`, except the per-machine `.claude/settings.local.json` and `.claude/launch.json`. Review it under `/hooks` in a Claude Code session after a hook definition change. See `docs/context/docs-stop-hook.md`.
@@ -218,9 +202,7 @@ Live files:
 
 ## Gotchas
 
-- This workspace root is `C:\Users\burha\Documents\dev\stock expert`.
-- The old path `C:\Users\burha\Documents\stock expert` is obsolete and should not be used for ongoing work.
-- Some links in root docs may still point at the old absolute path and should be treated carefully if referenced directly.
+- Some older docs may still contain absolute paths from previous workspace locations; resolve paths from the repo root instead.
 - `STOCK_EXPERT_DB_PATH` overrides the default SQLite path when a task needs an explicit database target.
 - `python` may not be on PATH in this workspace shell; use `D:\miniconda3\python.exe` for CLI runs.
 - `import-daily-folder` requires the `--folder` flag; a positional folder path is rejected.
@@ -288,6 +270,7 @@ Use this only for meaningful memory-management changes, not every repo change.
 | 2026-11-14 | Recorded the neutral docs-validator path and the Claude Code Stop hook (#36). |
 | 2026-11-14 | Recorded the Claude Code skills (`/console` replaces `/run`) and `se-*` subagents (#36). |
 | 2026-11-14 | Recorded the move of the Cursor always-on rules into `docs/rules/workflow.md` and `CLAUDE.md` (#36). |
+| 2026-12-09 | Replaced the read-order and repo-rule copies with pointers to `AGENTS.md`, now the single source of agent instructions. |
 | 2026-11-14 | Rewrote the commands list and repo conventions to Claude Code facts, marked the Cursor/Codex overlays as leftovers, and added the `docs/tasks/current.md` marker gotcha (#36). |
 | 2026-11-14 | Recorded the removal of the Cursor and Codex overlay folders and their validator prefixes (#36). |
 | 2026-09-18 | Recorded mandatory PR after every development task and always-dispatch project subagents. |

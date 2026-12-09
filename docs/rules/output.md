@@ -1,5 +1,3 @@
 # Output Rules
 
-- Max 300 words
-- No fluff
-- Prefer concise answers
+Moved to [`AGENTS.md`](../../AGENTS.md) ("Change discipline").

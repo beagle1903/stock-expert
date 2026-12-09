@@ -11,8 +11,7 @@ Refresh the live CSV bundle without importing it or running the routine.
 
 1. Confirm the working directory is the repository root (it contains
    `stock_expert/` and `AGENTS.md`).
-2. Read `memory.md`, `docs/tasks/current.md`, `docs/context/project.md`, and
-   `docs/rules/output.md` in that order.
+2. Read the repo guidance in the `AGENTS.md` read order.
 3. Preserve unrelated worktree changes and record `git status --short`.
 4. Use only the built-in browser (`mcp__Claude_Browser__*`) for every
    Investing.com interaction. Do not launch or fall back to standalone Chrome

@@ -47,7 +47,7 @@ Current runtime mode: daily CSV snapshots.
 - Durable repo memory: [memory.md](memory.md)
 - Current task: [docs/tasks/current.md](docs/tasks/current.md)
 - Project context: [docs/context/project.md](docs/context/project.md)
-- Output rules: [docs/rules/output.md](docs/rules/output.md)
+- Agent instructions: [AGENTS.md](AGENTS.md)
 - Architecture: [docs/context/architecture.md](docs/context/architecture.md)
 - Decisions: [docs/context/decisions.md](docs/context/decisions.md)
 

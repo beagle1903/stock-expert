@@ -14,8 +14,7 @@ because Claude Code already has a built-in `run` skill.
 
 1. Confirm the working directory is the repository root (it contains
    `stock_expert/` and `AGENTS.md`).
-2. Read `memory.md`, `docs/tasks/current.md`, `docs/context/project.md`, and
-   `docs/rules/output.md` in that order.
+2. Read the repo guidance in the `AGENTS.md` read order.
 3. Resolve the API port from `STOCK_EXPERT_API_PORT`, defaulting to `18765`.
    Use `http://127.0.0.1:5173/` for the UI and the resolved port for
    `/api/health`.
