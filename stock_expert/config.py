@@ -13,6 +13,7 @@ from stock_expert.constants import (
     DEFAULT_LLM_MAX_TOKENS,
     DEFAULT_LLM_MODEL,
     DEFAULT_LLM_TIMEOUT_SECONDS,
+    MAX_LLM_DEADLINE_SECONDS,
     MAX_LLM_MAX_ATTEMPTS,
     MAX_LLM_TIMEOUT_SECONDS,
 )
@@ -170,7 +171,7 @@ def get_settings() -> Settings:
             "STOCK_EXPERT_LLM_MAX_ATTEMPTS", DEFAULT_LLM_MAX_ATTEMPTS, MAX_LLM_MAX_ATTEMPTS
         ),
         llm_deadline_seconds=_env_bounded_seconds(
-            "STOCK_EXPERT_LLM_DEADLINE_SECONDS", DEFAULT_LLM_DEADLINE_SECONDS
+            "STOCK_EXPERT_LLM_DEADLINE_SECONDS", DEFAULT_LLM_DEADLINE_SECONDS, MAX_LLM_DEADLINE_SECONDS
         ),
         openrouter_api_key=_env_text("OPENROUTER_API_KEY"),
     )

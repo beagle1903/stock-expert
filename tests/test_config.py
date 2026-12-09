@@ -116,10 +116,10 @@ class LlmSettingsTests(unittest.TestCase):
         settings = self._settings()
         self.assertEqual(settings.llm_model, DEFAULT_LLM_MODEL)
         self.assertEqual(DEFAULT_LLM_MODEL, "nvidia/nemotron-3.5-super-vl:free")
-        self.assertEqual(settings.llm_timeout_seconds, 120.0)
+        self.assertEqual(settings.llm_timeout_seconds, 240.0)
         self.assertEqual(settings.llm_max_tokens, 16000)
         self.assertEqual(settings.llm_max_attempts, 3)
-        self.assertEqual(settings.llm_deadline_seconds, 180.0)
+        self.assertEqual(settings.llm_deadline_seconds, 360.0)
         self.assertIsNone(settings.openrouter_api_key)
 
     @patch.dict(
@@ -165,15 +165,18 @@ class LlmSettingsTests(unittest.TestCase):
 
     def test_invalid_or_out_of_range_values_warn_and_use_defaults(self) -> None:
         cases = (
-            ("STOCK_EXPERT_LLM_TIMEOUT_SECONDS", "soon", "llm_timeout_seconds", 120.0),
-            ("STOCK_EXPERT_LLM_TIMEOUT_SECONDS", "0", "llm_timeout_seconds", 120.0),
-            ("STOCK_EXPERT_LLM_TIMEOUT_SECONDS", "121", "llm_timeout_seconds", 120.0),
-            ("STOCK_EXPERT_LLM_TIMEOUT_SECONDS", "nan", "llm_timeout_seconds", 120.0),
+            ("STOCK_EXPERT_LLM_TIMEOUT_SECONDS", "soon", "llm_timeout_seconds", 240.0),
+            ("STOCK_EXPERT_LLM_TIMEOUT_SECONDS", "0", "llm_timeout_seconds", 240.0),
+            ("STOCK_EXPERT_LLM_TIMEOUT_SECONDS", "301", "llm_timeout_seconds", 240.0),
+            ("STOCK_EXPERT_LLM_TIMEOUT_SECONDS", "nan", "llm_timeout_seconds", 240.0),
             ("STOCK_EXPERT_LLM_MAX_TOKENS", "-1", "llm_max_tokens", 16000),
             ("STOCK_EXPERT_LLM_MAX_TOKENS", "1.5", "llm_max_tokens", 16000),
             ("STOCK_EXPERT_LLM_MAX_ATTEMPTS", "many", "llm_max_attempts", 3),
             ("STOCK_EXPERT_LLM_MAX_ATTEMPTS", "6", "llm_max_attempts", 3),
-            ("STOCK_EXPERT_LLM_DEADLINE_SECONDS", "-5", "llm_deadline_seconds", 180.0),
+            ("STOCK_EXPERT_LLM_DEADLINE_SECONDS", "-5", "llm_deadline_seconds", 360.0),
+            ("STOCK_EXPERT_LLM_DEADLINE_SECONDS", "421", "llm_deadline_seconds", 360.0),
+            ("STOCK_EXPERT_LLM_DEADLINE_SECONDS", "600", "llm_deadline_seconds", 360.0),
+            ("STOCK_EXPERT_LLM_DEADLINE_SECONDS", "inf", "llm_deadline_seconds", 360.0),
         )
         for name, value, attribute, default in cases:
             env = {name: value, "OPENROUTER_API_KEY": "sk-or-never-printed"}
@@ -190,9 +193,9 @@ class LlmSettingsTests(unittest.TestCase):
     @patch.dict(
         "os.environ",
         {
-            "STOCK_EXPERT_LLM_TIMEOUT_SECONDS": "120",
+            "STOCK_EXPERT_LLM_TIMEOUT_SECONDS": "300",
             "STOCK_EXPERT_LLM_MAX_ATTEMPTS": "5",
-            "STOCK_EXPERT_LLM_DEADLINE_SECONDS": "300",
+            "STOCK_EXPERT_LLM_DEADLINE_SECONDS": "420",
         },
         clear=True,
     )
@@ -200,9 +203,9 @@ class LlmSettingsTests(unittest.TestCase):
         stderr = io.StringIO()
         with redirect_stderr(stderr):
             settings = self._settings()
-        self.assertEqual(settings.llm_timeout_seconds, 120.0)
+        self.assertEqual(settings.llm_timeout_seconds, 300.0)
         self.assertEqual(settings.llm_max_attempts, 5)
-        self.assertEqual(settings.llm_deadline_seconds, 300.0)
+        self.assertEqual(settings.llm_deadline_seconds, 420.0)
         self.assertEqual(stderr.getvalue(), "")
 
     def test_direct_construction_keeps_defaults(self) -> None:

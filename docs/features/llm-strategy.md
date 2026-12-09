@@ -21,17 +21,27 @@ environment wins). See `.env.example`.
 | --- | --- | --- |
 | `OPENROUTER_API_KEY` | unset | Optional. Unset or blank means the LLM arm is unavailable: `run_rerank` returns an `error` record and makes no network call. Held only in `Settings.openrouter_api_key` (`repr=False`). |
 | `STOCK_EXPERT_LLM_MODEL` | `nvidia/nemotron-3.5-super-vl:free` (`DEFAULT_LLM_MODEL` in `constants.py`) | Any OpenRouter model id that does not contain `:online`. |
-| `STOCK_EXPERT_LLM_TIMEOUT_SECONDS` | `120` | Per HTTP attempt, including generating and reading the whole response. Positive number, at most `120`. |
+| `STOCK_EXPERT_LLM_TIMEOUT_SECONDS` | `240` | Per HTTP attempt, including generating and reading the whole response. Positive number, at most `300` (`MAX_LLM_TIMEOUT_SECONDS`). |
 | `STOCK_EXPERT_LLM_MAX_TOKENS` | `16000` | Positive integer. Reasoning tokens share this budget with the answer; a live `rerank-v1` run at `4000` stopped with `finish_reason: length` and truncated JSON, so keep it well above the model's reasoning length. |
 | `STOCK_EXPERT_LLM_MAX_ATTEMPTS` | `3` | Positive integer, at most `5`; total attempts including retries. |
-| `STOCK_EXPERT_LLM_DEADLINE_SECONDS` | `180` | Positive number; wall-clock budget for one call, attempts plus retry waits. |
+| `STOCK_EXPERT_LLM_DEADLINE_SECONDS` | `360` | Positive number, at most `420` (`MAX_LLM_DEADLINE_SECONDS`); wall-clock budget for one call, attempts plus retry waits. |
 
 Warn-and-default rule: a non-numeric, non-positive, non-finite, or out-of-range
 numeric value never breaks `get_settings()` (and so never breaks `routine`,
 `review`, or the web API). It prints one warning line to stderr naming the key
 and falls back to the default. The API key is never printed. The client also
-clamps `max_attempts` to 5 and the per-attempt timeout to 120 s for directly
-constructed settings.
+clamps `max_attempts` to 5, the per-attempt timeout to 300 s, and the total
+deadline to 420 s for directly constructed settings.
+
+Why these limits: the first live `rerank-v1` run on
+`nvidia/nemotron-3.5-super-vl:free` took 91 s and produced 8,228 completion
+tokens, close to the old 120 s per-attempt cap and 180 s deadline, so a slower
+day would have ended as a permanent `error` row for that snapshot. The limits
+were raised to a 240 s default timeout (cap 300 s) and a 360 s default
+deadline (cap 420 s). The deadline cap keeps at least 180 s of headroom under
+the Data & Runs launcher's hard 600 s timeout on the `routine` subprocess
+(`stock_expert/web_api.py`), which must also cover import, review, and
+ranking.
 
 Free models are rate limited, may log prompts on the provider side, and can be
 retired. Switching to another model is a model change: it produces rows with a
@@ -52,7 +62,8 @@ new `model_id`; stored rows are never edited.
   `Retry-After` header is honored (capped at 60 s); otherwise backoff is 2 s,
   4 s, ... (capped at 30 s). Other 4xx and 5xx statuses, non-JSON bodies, and
   provider error bodies are not retried.
-- Total deadline: before each attempt the remaining budget is checked, and the
+- Total deadline (default 360 s, at most 420 s): before each attempt the
+  remaining budget is checked, and the
   per-attempt timeout is `min(timeout, remaining)`. A retry wait that would end
   at or past the deadline is skipped and the call returns an `error`. The
   default transport reads the body in chunks and stops once the attempt

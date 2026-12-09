@@ -248,7 +248,7 @@ class RunRerankTests(unittest.TestCase):
         client = record.request_params["client"]
         self.assertEqual(client["attempts"], 1)
         self.assertEqual(client["finish_reason"], "stop")
-        self.assertEqual(client["deadline_seconds"], 180.0)
+        self.assertEqual(client["deadline_seconds"], 360.0)
         stored_messages = record.request_params["messages"]
         self.assertEqual(stored_messages, build_rerank_prompt(CANDIDATES, 2, SIGNAL_DATE, TRADE_DATE))
         self.assertEqual(datetime.fromisoformat(record.created_at).utcoffset().total_seconds(), 0)

@@ -94,7 +94,7 @@
   `routine` prints `LLM Shadow Pilot:`. See
   `docs/features/llm-strategy.md`.
   Known follow-ups: `upsert_signals` commits before the model call (up to
-  180 s), so the pre-existing two-transaction split between signals and the
+  360 s by default, 420 s cap since 2026-12-09), so the pre-existing two-transaction split between signals and the
   publication is wider; the LLM pilot state weights are metadata read at
   publication time, not inputs to the model; "today" in the forward-only
   guard is the machine-local date, not Istanbul time.
