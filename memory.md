@@ -24,6 +24,7 @@ See `AGENTS.md`, the single source of agent instructions.
 | Operational snapshot reads are an allow-list (`OPERATIONAL_SNAPSHOT_SOURCES` = `daily_csv`, `legacy`), never a deny-list. | Any new `source_label` is non-operational until added; a Yahoo repair run once leaked into review pricing. `docs/features/download-ohlcv.md` |
 | Yahoo OHLCV is optional and secondary: source-owned snapshots, never touches live CSVs or daily-CSV rows. | #14. `docs/features/download-ohlcv.md` |
 | Reviews created before a feature existed report `not_captured` and are never recomputed with newer logic. | Calendar or strategy changes must not rewrite history. `docs/features/review.md` |
+| The session coverage report (`coverage`, `/api/coverage`, Data & Runs panel) is read-only and mirrors how review picks a basket: the newest operational snapshot of a signal date, picks or not. | Missed sessions and never-reviewed baskets become visible without backfilling (#44). `docs/features/session-coverage.md` |
 | Review candidate recomputation stays dry-run even inside a persisted review. | Otherwise a strategy change rewrites the basket before it is evaluated. |
 | Persisted `review`/`routine` refuse before any write when the review date already has a review from another signal date, the basket was reviewed against another date, or the review date is not a session. | Calendar changes move the key and would overwrite `weights`; if `/routine` is refused, report and stop (#41). `docs/context/trading-calendar.md` |
 | `routine` resolves a non-session `--date` to the previous trading session. | A Saturday run once produced review 136 against the signal day's own close. `docs/features/daily.md` |
@@ -57,7 +58,7 @@ See `AGENTS.md`, the single source of agent instructions.
 - Data folder names are the target trade day; the contents are stored under the previous session as the signal date. Folders can be dated ahead of today, so check both dates.
 - A local `.env` `STOCK_EXPERT_DB_PATH` wins over branch-based DB selection; unknown git state uses an isolated DB.
 - `snapshot_runs.imported_at` is UTC; local time is UTC+3.
-- `CliRoutineTests` uses the relative `data/test.db`: any new `routine` output that reads SQLite must be patched in its `setUp` (as `check_review_evidence`, `published_signal_window`, and `llm_shadow_pilot_output` are) or the test creates that file in the repo.
+- `CliRoutineTests` uses the relative `data/test.db`: any new `routine` output that reads SQLite must be patched in its `setUp` (as `check_review_evidence`, `published_signal_window`, `llm_shadow_pilot_output`, and `routine_session_coverage_warnings` are) or the test creates that file in the repo.
 - Use workspace-local temp dirs (`.test_tmp/`, ignored) for tests; OS temp dirs are less reliable here.
 - The literal `DOCS_NOT_NEEDED` token anywhere in `docs/tasks/current.md` turns the docs gate off for every change and fails the hook tests. Describe the marker in words there; put a real marker in the final assistant message. `docs/context/docs-stop-hook.md`
 - The docs Stop hook gates `.claude/` and `scripts/` except `.claude/settings.local.json` and `.claude/launch.json`; review it under `/hooks` after changing a hook definition.

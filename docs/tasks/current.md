@@ -57,7 +57,7 @@
 - GitHub issue #36, step 4: the test suite no longer reads `.cursor/` or `.codex/`. `scripts/validate_docs_update.py` itself now falls back to the last assistant entry of `transcript_path` for the docs-not-needed marker (previously only the Cursor adapter did), `tests/test_docs_stop_hook.py` covers that with Claude Code Stop payloads, and `tests/test_project_subagents.py` pins the `.claude/agents/` instructions with phrase needles instead of comparing them to the Cursor copies. The folders themselves stay until the deletion step.
 - GitHub issue #36, step 5: the documentation now describes Claude Code as the only operator path. The hook doc was renamed to `docs/context/docs-stop-hook.md`, `docs/context/codex-commands.md` and `docs/context/cursor-operator.md` carry a "Historical" banner, and the remaining Cursor and Codex descriptions sit under clearly labelled leftover or retired sections that step 6 deletes together with `.cursor/`, `.codex/`, `plugins/`, and `.agents/`. `docs/superpowers/*` and dated decision or change-log rows are left as written.
 - GitHub issue #36, step 6: `.cursor/`, `.codex/`, `plugins/`, and `.agents/` are deleted, and `scripts/validate_docs_update.py` no longer gates `.codex/` or `.cursor/` paths or dead-code checks `.cursor/hooks/`. `tests/test_project_skills.py` asserts the four folders stay absent, and `tests/test_docs_stop_hook.py` asserts their paths are no longer gated. Issue #36's work is complete apart from operator-side checks: a live Stop hook block observed in a real Claude Code session, and running `/routine`, `/console`, and `/refresh-data` once end to end.
-- Single agent source (branch `docs/single-agent-source`): `AGENTS.md` is the one tool-neutral instruction file (read order, delivery workflow, change discipline, subagent policy); `CLAUDE.md` imports it with `@AGENTS.md` and keeps only skills, hooks, browser, and the `se-*` model mapping/cascade; commands and architecture moved to `docs/conventions.md`; `docs/rules/*.md`, the skill preflights, and `memory.md` point to `AGENTS.md`. `AgentInstructionSourceTests` in `tests/test_project_subagents.py` pins the split.
+- Single agent source (branch `docs/single-agent-source`): `AGENTS.md` is the one tool-neutral instruction file (read order, delivery workflow, change discipline, subagent policy); `CLAUDE.md` imports it with `@AGENTS.md` and keeps only skills, hooks, browser, and the `se-*` model mapping/cascade; commands and architecture moved to `docs/conventions.md`; `docs/rules/*.md`, the skill preflights, and `memory.md` point to `AGENTS.md`. `AgentInstructionSourceTests` in `tests/test_project_subagents.py` pins the split. The `coverage` command and `/api/coverage` lines from #74 live in `docs/conventions.md`.
 - Reviews load persisted history and selectable historical outcomes from SQLite and refresh after a successful routine; compact date navigation, older/newer controls, and a detail-first narrow layout keep the history usable.
 - Data & Runs no longer includes the UI-only Presentation states preview controls.
 - The Claude Code `/refresh-data` skill publishes a validated BIST CSV bundle and hands successful refreshes to the direct `?view=runs` web entry point without running the routine.
@@ -65,6 +65,18 @@
 
 ## Active Enhancement
 
+- GitHub issue #44 (session coverage report) is on `session-coverage-report`:
+  a read-only `coverage` CLI command, `GET /api/coverage`, and a "Session
+  coverage" panel in Data & Runs list trading sessions with no operational
+  snapshot before the report date, pick-owning baskets with no review
+  (reason `unreviewed`, `pending`, `superseded` against the newest
+  operational snapshot review reads, or `non_session`, with signal and
+  target trade dates kept distinct), operational snapshots stored under non-session dates, and
+  calendar warnings. `routine` adds at most two stderr warnings after its
+  review step: a missing previous-session snapshot and an unreviewed latest
+  reviewable basket; a failing check only prints a warning. Review, ranking,
+  picks, and stdout are unchanged. See
+  `docs/features/session-coverage.md`.
 - GitHub issue #66 (LLM strategy mode) step 4 is on `llm-evidence-console`:
   read-only `GET /api/llm-pilot` (pilot list, selected pilot, paired
   evidence matching `LLM Shadow Pilot:`, and up to 60 published run
