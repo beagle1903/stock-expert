@@ -16,6 +16,7 @@ export function coverageReasonLabel(reason: CoverageBasketReason | string): stri
 export function coverageReasonDetail(
   reason: CoverageBasketReason | string,
   newestSnapshotHasNoPicks?: boolean,
+  signalDateAlreadyReviewed?: boolean,
 ): string;
 export function coverageWindowLabel(coverage: SessionCoverage | null): string;
 export function coverageSummaryItems(coverage: SessionCoverage | null): CoverageSummaryItem[];

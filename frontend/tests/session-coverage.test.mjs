@@ -25,10 +25,10 @@ function coverage(overrides = {}) {
     },
     missingSessions: ["2026-05-25", "2026-05-26"],
     unreviewedBaskets: [
-      { snapshotId: 2, signalDate: "2026-05-23", targetTradeDate: "2026-05-25", reason: "non_session", newestSnapshotHasNoPicks: false },
-      { snapshotId: 3, signalDate: "2026-05-26", targetTradeDate: "2026-06-01", reason: "unreviewed", newestSnapshotHasNoPicks: false },
-      { snapshotId: 4, signalDate: "2026-06-01", targetTradeDate: "2026-06-02", reason: "superseded", newestSnapshotHasNoPicks: true },
-      { snapshotId: 6, signalDate: "2026-06-02", targetTradeDate: "2026-06-03", reason: "pending", newestSnapshotHasNoPicks: false },
+      { snapshotId: 2, signalDate: "2026-05-23", targetTradeDate: "2026-05-25", reason: "non_session", newestSnapshotHasNoPicks: false, signalDateAlreadyReviewed: false },
+      { snapshotId: 3, signalDate: "2026-05-26", targetTradeDate: "2026-06-01", reason: "unreviewed", newestSnapshotHasNoPicks: false, signalDateAlreadyReviewed: false },
+      { snapshotId: 4, signalDate: "2026-06-01", targetTradeDate: "2026-06-02", reason: "superseded", newestSnapshotHasNoPicks: true, signalDateAlreadyReviewed: false },
+      { snapshotId: 6, signalDate: "2026-06-02", targetTradeDate: "2026-06-03", reason: "pending", newestSnapshotHasNoPicks: false, signalDateAlreadyReviewed: false },
     ],
     nonSessionSnapshots: [{ snapshotId: 5, snapshotDate: "2026-05-30" }],
     calendarWarnings: [],
@@ -70,6 +70,20 @@ test("superseded detail depends on whether the newest snapshot owns picks", () =
   assert.match(coverageReasonDetail("superseded"), /review reads that one/);
   assert.match(coverageReasonDetail("superseded", true), /has no picks/);
   assert.doesNotMatch(coverageReasonDetail("pending", true), /has no picks/);
+});
+
+test("superseded detail explains a signal date already reviewed from another snapshot", () => {
+  assert.match(coverageReasonDetail("superseded", false, true), /already reviewed from another snapshot/);
+  assert.match(coverageReasonDetail("superseded", true, true), /already reviewed from another snapshot/);
+  assert.doesNotMatch(coverageReasonDetail("pending", false, true), /already reviewed/);
+
+  const rows = coverageBasketRows(coverage({
+    unreviewedBaskets: [
+      { snapshotId: 7, signalDate: "2026-06-01", targetTradeDate: "2026-06-02", reason: "superseded", newestSnapshotHasNoPicks: false, signalDateAlreadyReviewed: true },
+    ],
+  }));
+  assert.equal(rows[0].reasonLabel, "Superseded");
+  assert.match(rows[0].reasonDetail, /signal date was already reviewed from another snapshot/);
 });
 
 test("reason labels fall back to the raw reason", () => {

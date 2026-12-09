@@ -304,6 +304,7 @@ def load_session_coverage(settings: Settings, as_of: date, start: date | None = 
                 "targetTradeDate": basket.target_trade_date.isoformat(),
                 "reason": basket.reason,
                 "newestSnapshotHasNoPicks": basket.newest_snapshot_has_no_picks,
+                "signalDateAlreadyReviewed": basket.signal_date_already_reviewed,
             }
             for basket in coverage.unreviewed_baskets
         ],

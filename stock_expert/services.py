@@ -2135,6 +2135,7 @@ def session_coverage(settings: Settings, as_of: date, start: date | None = None)
         inputs["snapshots"],
         inputs["reviewed_snapshot_ids"],
         inputs["legacy_reviewed_signal_dates"],
+        inputs["reviewed_signal_dates"],
     )
 
 
@@ -2146,6 +2147,7 @@ def routine_session_coverage_warnings(settings: Settings, routine_date: date) ->
         inputs["snapshots"],
         inputs["reviewed_snapshot_ids"],
         inputs["legacy_reviewed_signal_dates"],
+        inputs["reviewed_signal_dates"],
     )
 
 
@@ -2174,6 +2176,11 @@ def coverage_output(coverage: SessionCoverage) -> str:
             f"  snapshot {basket.snapshot_id}: signal date {basket.signal_date.isoformat()}, "
             f"target trade date {basket.target_trade_date.isoformat()}, {basket.reason}"
             + (" (newest snapshot for the signal date has no picks)" if basket.newest_snapshot_has_no_picks else "")
+            + (
+                " (signal date already reviewed from another snapshot)"
+                if basket.signal_date_already_reviewed
+                else ""
+            )
         )
     if not coverage.unreviewed_baskets:
         lines.append("  none")

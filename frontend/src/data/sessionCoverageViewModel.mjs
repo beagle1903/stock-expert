@@ -15,11 +15,15 @@ const REASON_DETAILS = {
 const NEWEST_WITHOUT_PICKS_DETAIL =
   "The newest snapshot for this signal date has no picks, so this basket is never reviewed.";
 
+const SIGNAL_DATE_ALREADY_REVIEWED_DETAIL =
+  "The signal date was already reviewed from another snapshot; reviewed evidence is immutable, so this basket is never reviewed.";
+
 export function coverageReasonLabel(reason) {
   return REASON_LABELS[reason] ?? reason;
 }
 
-export function coverageReasonDetail(reason, newestSnapshotHasNoPicks = false) {
+export function coverageReasonDetail(reason, newestSnapshotHasNoPicks = false, signalDateAlreadyReviewed = false) {
+  if (reason === "superseded" && signalDateAlreadyReviewed) return SIGNAL_DATE_ALREADY_REVIEWED_DETAIL;
   if (reason === "superseded" && newestSnapshotHasNoPicks) return NEWEST_WITHOUT_PICKS_DETAIL;
   return REASON_DETAILS[reason] ?? "";
 }
@@ -60,7 +64,11 @@ export function coverageBasketRows(coverage) {
     .map((basket) => ({
       ...basket,
       reasonLabel: coverageReasonLabel(basket.reason),
-      reasonDetail: coverageReasonDetail(basket.reason, basket.newestSnapshotHasNoPicks === true),
+      reasonDetail: coverageReasonDetail(
+        basket.reason,
+        basket.newestSnapshotHasNoPicks === true,
+        basket.signalDateAlreadyReviewed === true,
+      ),
     }));
 }
 

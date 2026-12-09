@@ -100,7 +100,9 @@ class AssessSessionCoverageTests(unittest.TestCase):
             coverage.unreviewed_baskets,
             (
                 UnreviewedBasket(10, date(2026, 5, 22), date(2026, 5, 25), REASON_UNREVIEWED),
-                UnreviewedBasket(11, date(2026, 5, 25), date(2026, 5, 26), REASON_SUPERSEDED),
+                UnreviewedBasket(
+                    11, date(2026, 5, 25), date(2026, 5, 26), REASON_SUPERSEDED, signal_date_already_reviewed=True
+                ),
                 UnreviewedBasket(13, date(2026, 5, 26), date(2026, 6, 1), REASON_UNREVIEWED),
                 UnreviewedBasket(15, date(2026, 6, 2), date(2026, 6, 3), REASON_PENDING),
                 UnreviewedBasket(16, date(2026, 6, 3), date(2026, 6, 4), REASON_PENDING),
@@ -132,7 +134,9 @@ class AssessSessionCoverageTests(unittest.TestCase):
             coverage.unreviewed_baskets,
             (
                 UnreviewedBasket(1, date(2026, 6, 1), date(2026, 6, 2), REASON_SUPERSEDED, newest_snapshot_has_no_picks=True),
-                UnreviewedBasket(3, date(2026, 6, 2), date(2026, 6, 3), REASON_SUPERSEDED),
+                UnreviewedBasket(
+                    3, date(2026, 6, 2), date(2026, 6, 3), REASON_SUPERSEDED, signal_date_already_reviewed=True
+                ),
             ),
         )
         self.assertEqual(coverage.summary["unreviewed_baskets"], 0)
@@ -168,7 +172,60 @@ class AssessSessionCoverageTests(unittest.TestCase):
 
         self.assertEqual(
             coverage.unreviewed_baskets,
-            (UnreviewedBasket(1, date(2026, 6, 1), date(2026, 6, 2), REASON_SUPERSEDED),),
+            (
+                UnreviewedBasket(
+                    1, date(2026, 6, 1), date(2026, 6, 2), REASON_SUPERSEDED, signal_date_already_reviewed=True
+                ),
+            ),
+        )
+
+    def test_newer_snapshot_after_a_reviewed_signal_date_is_superseded(self) -> None:
+        # Snapshot 1 was reviewed; a later import published snapshot 2 for the
+        # same signal date. Review identity is unique on signal and review
+        # dates and reviewed evidence is immutable, so 2 is never reviewed.
+        coverage = assess_session_coverage(
+            date(2026, 6, 1),
+            None,
+            [snap(1, "2026-06-01"), snap(2, "2026-06-01")],
+            [1],
+            reviewed_signal_dates=[date(2026, 6, 1)],
+        )
+
+        self.assertEqual(
+            coverage.unreviewed_baskets,
+            (
+                UnreviewedBasket(
+                    2, date(2026, 6, 1), date(2026, 6, 2), REASON_SUPERSEDED, signal_date_already_reviewed=True
+                ),
+            ),
+        )
+        self.assertEqual(coverage.summary["pending_baskets"], 0)
+        self.assertIn(
+            "superseded (signal date already reviewed from another snapshot)",
+            coverage_output(coverage),
+        )
+
+    def test_legacy_review_date_supersedes_a_newer_snapshot(self) -> None:
+        # The legacy row covered snapshot 2, the newest at review time; a
+        # later snapshot 3 for the same date can no longer be reviewed.
+        coverage = assess_session_coverage(
+            date(2026, 6, 3),
+            None,
+            [snap(2, "2026-06-01"), snap(3, "2026-06-01", has_picks=True)],
+            [],
+            legacy_reviewed_signal_dates=[date(2026, 6, 1)],
+            reviewed_signal_dates=[date(2026, 6, 1)],
+        )
+
+        # The legacy fallback maps the row to the newest snapshot (3); the
+        # older 2 is superseded and its date already reviewed.
+        self.assertEqual(
+            coverage.unreviewed_baskets,
+            (
+                UnreviewedBasket(
+                    2, date(2026, 6, 1), date(2026, 6, 2), REASON_SUPERSEDED, signal_date_already_reviewed=True
+                ),
+            ),
         )
 
     def test_non_session_snapshot_is_listed(self) -> None:
@@ -244,7 +301,7 @@ class RoutineCoverageWarningTests(unittest.TestCase):
         warnings = routine_coverage_warnings(
             date(2026, 6, 3),
             [snap(1, "2026-05-29"), snap(2, "2026-06-01"), snap(3, "2026-06-01"), snap(4, "2026-06-02")],
-            [2],
+            [1],
         )
 
         self.assertEqual(len(warnings), 1)
@@ -270,6 +327,19 @@ class RoutineCoverageWarningTests(unittest.TestCase):
 
         # Without the skip, the 2026-11-07 basket (target 2026-11-09) would be
         # the latest reviewable one and warn; the 2026-11-06 basket is reviewed.
+        self.assertEqual(warnings, [])
+
+    def test_newer_snapshot_on_a_reviewed_signal_date_is_skipped(self) -> None:
+        # 06-01 was reviewed from snapshot 2; snapshot 3 arrived later for the
+        # same date and can never be reviewed, so it does not warn, and the
+        # check does not fall back to the older unreviewed 05-29 basket.
+        warnings = routine_coverage_warnings(
+            date(2026, 6, 3),
+            [snap(1, "2026-05-29"), snap(2, "2026-06-01"), snap(3, "2026-06-01"), snap(4, "2026-06-02")],
+            [2],
+            reviewed_signal_dates=[date(2026, 6, 1)],
+        )
+
         self.assertEqual(warnings, [])
 
     def test_only_the_latest_reviewable_basket_is_checked(self) -> None:
@@ -381,6 +451,42 @@ class SessionCoverageDatabaseTests(unittest.TestCase):
         )
         self.assertIn(f"  snapshot {ids['weekend']}: 2026-05-30", text)
 
+    def test_review_recorded_after_the_as_of_date_is_ignored(self) -> None:
+        snapshot_id = self.add_snapshot("2026-06-01")
+        self.add_review("2026-06-01", "2026-06-02", snapshot_id)
+
+        inputs = load_session_coverage_inputs(self.settings, None, date(2026, 6, 1))
+        self.assertEqual(inputs["reviewed_snapshot_ids"], set())
+        self.assertEqual(inputs["reviewed_signal_dates"], set())
+        historical = session_coverage(self.settings, date(2026, 6, 1))
+        self.assertEqual(
+            historical.unreviewed_baskets,
+            (UnreviewedBasket(snapshot_id, date(2026, 6, 1), date(2026, 6, 2), REASON_PENDING),),
+        )
+        self.assertEqual(session_coverage(self.settings, date(2026, 6, 2)).unreviewed_baskets, ())
+
+    def test_newer_snapshot_after_review_is_superseded_in_the_database(self) -> None:
+        reviewed_id = self.add_snapshot("2026-06-01")
+        self.add_review("2026-06-01", "2026-06-02", reviewed_id)
+        newer_id = self.add_snapshot("2026-06-01")
+
+        coverage = session_coverage(self.settings, date(2026, 6, 2))
+        self.assertEqual(
+            coverage.unreviewed_baskets,
+            (
+                UnreviewedBasket(
+                    newer_id, date(2026, 6, 1), date(2026, 6, 2), REASON_SUPERSEDED, signal_date_already_reviewed=True
+                ),
+            ),
+        )
+        payload = load_session_coverage(self.settings, date(2026, 6, 2))
+        self.assertTrue(payload["unreviewedBaskets"][0]["signalDateAlreadyReviewed"])
+        # Routine on 06-03: 06-02 has no snapshot (warning 1), but the 06-01
+        # basket is not reported as an unreviewed reviewable basket.
+        warnings = routine_session_coverage_warnings(self.settings, date(2026, 6, 3))
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("previous trading session 2026-06-02", warnings[0])
+
     def test_routine_warnings_read_the_database(self) -> None:
         self.seed()
 
@@ -417,6 +523,7 @@ class SessionCoverageDatabaseTests(unittest.TestCase):
                 "targetTradeDate": "2026-06-01",
                 "reason": "unreviewed",
                 "newestSnapshotHasNoPicks": False,
+                "signalDateAlreadyReviewed": False,
             },
         )
         self.assertEqual(payload["nonSessionSnapshots"], [{"snapshotId": ids["weekend"], "snapshotDate": "2026-05-30"}])

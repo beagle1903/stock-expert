@@ -18,7 +18,10 @@ never reads future evidence.
 - **Baskets without a review**: pick-owning operational snapshots that no
   `review_runs` row points at through `signal_snapshot_id`. Older review rows
   without a snapshot id cover the newest pick-owning snapshot of their signal
-  date. Each basket shows its snapshot id, signal date, target trade date
+  date. Only review rows with `review_date` on or before the as-of date count,
+  so a historical report (for example `coverage --date 2026-06-01` after the
+  2026-06-01 basket was reviewed on 06-02) still shows the basket as pending.
+  Each basket shows its snapshot id, signal date, target trade date
   (`next_trading_session(signal date)`), and a reason, checked in this order:
   - `non_session`: the signal date is a weekend or holiday, so the basket is
     never reviewed (for example snapshot 176 on 2026-11-07).
@@ -28,6 +31,13 @@ never reads future evidence.
     snapshot owns no picks the basket is still `superseded` and carries
     `newest_snapshot_has_no_picks` (`newestSnapshotHasNoPicks` in the API), so
     the operator can see why it will never be reviewed.
+    A basket is also `superseded` when its signal date already has a review
+    row (by `signal_snapshot_id` or the legacy signal-date fallback) from
+    another snapshot, even if the basket is the newest snapshot: review
+    identity is unique on signal and review dates and reviewed evidence is
+    immutable, so a later import for that date is never reviewed. Such baskets
+    carry `signal_date_already_reviewed` (`signalDateAlreadyReviewed` in the
+    API), matching `llm_pilot_api._is_superseded`.
   - `pending`: the target trade date is on or after the as-of date, so it is not reviewable yet.
   - `unreviewed`: otherwise; the target trade date has passed with no review.
 - **Non-session snapshots**: operational snapshots stored under a weekend or
@@ -50,7 +60,8 @@ never reads future evidence.
   2. the newest reviewable basket (the newest operational snapshot of a
      trading session, when it owns picks) whose target trade date is before
      the routine date has no review. Superseded and non-session baskets never
-     qualify.
+     qualify, and a signal date already reviewed from another snapshot counts
+     as reviewed.
   If the check itself fails, the routine prints `routine: session coverage
   check failed (...); continuing.` and carries on.
   These lines are evidence only: review, ranking, picks, and the stdout
@@ -60,7 +71,8 @@ never reads future evidence.
   returns `{"coverage": {asOf, start, summary: {missingSessions,
   unreviewedBaskets, pendingBaskets, supersededBaskets, nonSessionBaskets,
   nonSessionSnapshots}, missingSessions, unreviewedBaskets: [{snapshotId,
-  signalDate, targetTradeDate, reason, newestSnapshotHasNoPicks}], nonSessionSnapshots: [{snapshotId, snapshotDate}],
+  signalDate, targetTradeDate, reason, newestSnapshotHasNoPicks,
+  signalDateAlreadyReviewed}], nonSessionSnapshots: [{snapshotId, snapshotDate}],
   calendarWarnings}}`. Invalid dates or `from` after `date` return 400 with
   `{"error": ...}`. It never invokes ranking.
 - Evidence Console: a read-only "Session coverage" panel in Data & Runs, below

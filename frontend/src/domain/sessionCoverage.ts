@@ -15,6 +15,7 @@ export interface CoverageBasket {
   targetTradeDate: string;
   reason: CoverageBasketReason;
   newestSnapshotHasNoPicks: boolean;
+  signalDateAlreadyReviewed: boolean;
 }
 
 export interface NonSessionSnapshot {

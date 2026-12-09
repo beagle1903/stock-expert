@@ -2198,6 +2198,7 @@ class SessionCoverageInputs(TypedDict):
     snapshots: list[CoverageSnapshot]
     reviewed_snapshot_ids: set[int]
     legacy_reviewed_signal_dates: set[date]
+    reviewed_signal_dates: set[date]
 
 
 def load_session_coverage_inputs(settings: Settings, start: date | None, end: date) -> SessionCoverageInputs:
@@ -2206,6 +2207,8 @@ def load_session_coverage_inputs(settings: Settings, start: date | None, end: da
     Only allow-listed operational snapshots are returned; Yahoo and any other
     source label never appear. Review rows are reported by the snapshot they
     point at, and older rows without a snapshot id by their signal date.
+    Only reviews recorded on or before ``end`` count, so a historical report
+    never sees a review made after its as-of date.
     """
     init_db(settings)
     where = f"snapshot_date <= ? AND {_OPERATIONAL_SNAPSHOT_SQL}"
@@ -2226,7 +2229,8 @@ def load_session_coverage_inputs(settings: Settings, start: date | None, end: da
             params,
         ).fetchall()
         review_rows = conn.execute(
-            "SELECT signal_snapshot_id, as_of_date FROM review_runs"
+            "SELECT signal_snapshot_id, as_of_date FROM review_runs WHERE review_date <= ?",
+            (end.isoformat(),),
         ).fetchall()
     return {
         "snapshots": [
@@ -2243,6 +2247,7 @@ def load_session_coverage_inputs(settings: Settings, start: date | None, end: da
         "legacy_reviewed_signal_dates": {
             date.fromisoformat(str(row["as_of_date"])) for row in review_rows if row["signal_snapshot_id"] is None
         },
+        "reviewed_signal_dates": {date.fromisoformat(str(row["as_of_date"])) for row in review_rows},
     }
 
 
