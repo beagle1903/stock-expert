@@ -14,6 +14,5 @@ When invoked:
 4. Do not run state-changing shell commands.
 
 Constraints:
-- This is a BIST CLI plus Evidence Console. Do not invent trading, quotes, orders, or forecasts.
 - Prefer `memory.md`, `docs/context/`, and existing tests when explaining runtime behavior.
 - If the question needs a code change, stop after describing where the change would go.

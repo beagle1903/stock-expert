@@ -12,8 +12,7 @@
 ## Current Notes
 
 - Evidence Console production panels are live loopback reads. Boot API errors use a distinct StatusView from an empty basket. Issue #13.
-- After every completed development task, commit on a topic branch, push, and open a GitHub pull request. Do not wait to be asked. Tiny typo-only edits may still go directly to `main` when the scope is a single obvious typo. See `docs/rules/workflow.md`.
-- Always dispatch project subagents (`se-explore`, `se-implement`, `se-strategy-review`, `se-ui-review`). Do not skip them because a task looks small. Use `se-explore` instead of Claude Code's built-in `Explore` agent. Do not nest subagents. See `docs/rules/workflow.md`.
+- Delivery workflow (always PR) and subagent policy: see `AGENTS.md`.
 - Daily CSV imports are the main runtime market-data source
 - `routine` imports `data/fiyat.csv`, `data/performans.csv`, `data/teknik.csv`, and `data/temel.csv`, then runs `daily`, persisted `picks`, actual `review`, score-ranked vs bucketed review comparison, and downside-risk diagnostics
 - Yahoo import remains an optional secondary path (`download-ohlcv`, `import-ohlcv-excel`). It never joins `routine`. Imports publish `yahoo_ohlcv` snapshots that cannot replace daily-CSV prices or the four live CSVs. Operational reads allow-list `daily_csv` and `legacy` snapshot runs; any other `source_label` (for example the ad-hoc `yahoo_history_browser` repair run on 2026-08-13) never enters ranking, review pricing, or price-history windows. Use `review --dry-run` for non-mutating review checks; `midday-routine` was removed.

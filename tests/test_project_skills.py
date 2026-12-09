@@ -99,6 +99,13 @@ class ClaudeCodeSkillTests(unittest.TestCase):
             with self.subTest(name):
                 self.assertFalse((REPO_ROOT / name).exists())
 
+    def test_skills_take_the_read_order_from_agents_md(self) -> None:
+        for name in SKILL_SPECS:
+            _, body = read_skill(name)
+            with self.subTest(name):
+                self.assertIn("the `AGENTS.md` read order", body)
+                self.assertNotIn("docs/rules/output.md", body)
+
     def test_refresh_data_never_runs_the_routine(self) -> None:
         _, body = read_skill("refresh-data")
         self.assertNotIn("python.exe -m stock_expert routine", body)
@@ -112,7 +119,8 @@ class ClaudeCodeSkillTests(unittest.TestCase):
             "memory.md",
             "docs/tasks/current.md",
             "docs/context/project.md",
-            "docs/rules/output.md",
+            "AGENTS.md",
+            "docs/conventions.md",
         )
         for path in paths:
             with self.subTest(path):

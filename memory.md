@@ -7,16 +7,12 @@ Durable working memory for this repository: one-line invariants, decisions, and 
 - Feature specs and implementation detail (constants, retry/backoff numbers, endpoint lists, schemas, branch names) go in `docs/features/` or `docs/context/`, not here. Git, PRs, and issues hold the history.
 - `memory.md` gets only one-line invariants, decisions, and gotchas that are expensive to rediscover, each with an issue ref or a pointer to the doc that holds the detail.
 - Delete superseded or untrue entries instead of marking them "Superseded"; merge rows that say the same thing.
-- Do not restate `CLAUDE.md`, `AGENTS.md`, or `docs/rules/workflow.md`.
+- Do not restate `AGENTS.md`, `CLAUDE.md`, or `docs/conventions.md`.
 - Keep the file under ~150 lines. If it grows past that, move detail into the docs before adding more.
 
 ## Read Order
 
-1. `docs/tasks/current.md`
-2. `docs/context/project.md`
-3. `docs/rules/output.md`
-
-Then as needed: `docs/context/architecture.md`, `docs/context/decisions.md`, `docs/features/*`, `docs/tasks/backlog.md`.
+See `AGENTS.md`, the single source of agent instructions.
 
 ## Decisions
 
@@ -47,6 +43,7 @@ Then as needed: `docs/context/architecture.md`, `docs/context/decisions.md`, `do
 | The dashboard's latest picks come from the newest signal-date snapshot that owns persisted picks. | Later price-only or repair snapshots must not hide the basket. `docs/features/dashboard.md` |
 | Web boot and reuse run through the launcher-owned watchdog (at least five minutes). | `docs/features/dashboard.md`, `docs/context/decisions.md` |
 | `coverage.py` is a pinned dev/CI-only dependency with a `fail_under` gate; runtime stays stdlib-only. | Subprocess-run scripts report 0% (#70). `docs/context/architecture.md` |
+| `AGENTS.md` is the single, tool-neutral source of agent instructions; `CLAUDE.md` imports it and adds only Claude Code specifics; `docs/rules/*.md` are pointers. | Copies had drifted into four read orders. Cursor and Codex read `AGENTS.md` natively, so no overlay files are needed. `tests/test_project_subagents.py` pins the split. |
 | Claude Code is the only operator path; the Cursor/Codex overlays were deleted (#36) and live only in git history. | `docs/context/docs-stop-hook.md`; `codex-commands.md` and `cursor-operator.md` are historical. |
 | `/bist` refreshes CSVs in the desktop app's built-in browser pane and publishes via `publish_capture.py`; it never uses `refresh-investing-csvs` (a separate Edge/Chrome launcher). | Rows reach Python through the saved capture file, never retyped by the model. `docs/features/investing-csv-refresh.md` |
 

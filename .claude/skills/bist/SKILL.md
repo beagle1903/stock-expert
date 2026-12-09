@@ -11,8 +11,7 @@ Refresh the four live Investing.com CSVs in the built-in browser pane, publish o
 
 1. Confirm the working directory is the repository root (it contains
    `stock_expert/` and `AGENTS.md`).
-2. Read `memory.md`, `docs/tasks/current.md`, `docs/context/project.md`, and
-   `docs/rules/output.md` in that order.
+2. Read the repo guidance in the `AGENTS.md` read order.
 3. Record `git status --short` and the current branch, and preserve unrelated
    worktree changes. If the branch is not `main`, say so: `routine` then writes
    to that branch's database, not `data/stock_expert.db`.

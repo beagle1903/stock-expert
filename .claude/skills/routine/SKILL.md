@@ -11,11 +11,7 @@ Run the normal persisted routine for this repository.
 
 1. Confirm the working directory is the repository root (it contains
    `stock_expert/` and `AGENTS.md`).
-2. Read the repo guidance in the canonical order:
-   - `memory.md`
-   - `docs/tasks/current.md`
-   - `docs/context/project.md`
-   - `docs/rules/output.md`
+2. Read the repo guidance in the `AGENTS.md` read order.
 3. Assume the live root CSVs in `data\` have already been refreshed. Do not ask
    whether they are current.
 4. Record the current branch. If it is not `main`, say so before running:
