@@ -16,6 +16,7 @@ export function evidenceDisplayState(evidence: StrategyEvidence | null): {
   kind: "empty" | "partial" | "complete";
   notices: string[];
 };
+export function windowSessionLabel(evidence: StrategyEvidence | null): string | null;
 export function findStrategySummary(
   evidence: StrategyEvidence | null,
   strategy: "score_ranked" | "bucketed",

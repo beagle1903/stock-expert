@@ -77,6 +77,11 @@
   reviewable basket; a failing check only prints a warning. Review, ranking,
   picks, and stdout are unchanged. See
   `docs/features/session-coverage.md`.
+- GitHub issue #77 (follow-up to #44) is on `strategy-lab-missing-sessions`:
+  `/api/strategy-evidence` returns `window.sessionSpan` with the count and
+  dates of BIST sessions in each window's span that have no operational
+  snapshot, computed read-only on request; Strategy Lab shows the count and a
+  degraded-evidence notice when it is above zero.
 - GitHub issue #66 (LLM strategy mode) step 4 is on `llm-evidence-console`:
   read-only `GET /api/llm-pilot` (pilot list, selected pilot, paired
   evidence matching `LLM Shadow Pilot:`, and up to 60 published run

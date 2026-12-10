@@ -92,6 +92,12 @@ def trading_sessions_between(start: date, end: date) -> list[date]:
     return sessions
 
 
+def missing_sessions_in_span(start: date, end: date, snapshot_dates: Iterable[date]) -> list[date]:
+    """Open BIST sessions from ``start`` to ``end`` (both inclusive) with no snapshot date, ascending."""
+    present = set(snapshot_dates)
+    return [day for day in trading_sessions_between(start, end) if day not in present]
+
+
 def _years_between(start: date, end: date) -> list[date]:
     return [date(year, 1, 1) for year in range(start.year, end.year + 1)]
 
