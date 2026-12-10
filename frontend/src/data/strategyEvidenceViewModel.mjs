@@ -23,11 +23,34 @@ export function appContentMode(activeView, hasDashboardData) {
   return hasDashboardData ? "dashboard" : "dashboard_unavailable";
 }
 
+const MISSING_SESSION_LIST_LIMIT = 5;
+
+function missingSessionNotice(span) {
+  const count = span?.missingSessionCount ?? 0;
+  if (count <= 0) return null;
+  const listed = span.missingSessions.slice(0, MISSING_SESSION_LIST_LIMIT);
+  const remainder = count - listed.length;
+  const dates = remainder > 0 ? [...listed, `+${remainder} more`] : listed;
+  const subject = count === 1 ? "1 BIST session" : `${count} BIST sessions`;
+  const verb = count === 1 ? "has" : "have";
+  return `Degraded evidence: ${subject} from signal date ${span.startDate} to review date ${span.endDate} `
+    + `${verb} no operational (daily CSV or legacy) snapshot (${dates.join(", ")}).`;
+}
+
+export function windowSessionLabel(evidence) {
+  const span = evidence?.window?.sessionSpan;
+  if (!span) return null;
+  const count = span.missingSessionCount;
+  return `${count} missing session${count === 1 ? "" : "s"}`;
+}
+
 export function evidenceDisplayState(evidence) {
   if (!evidence || evidence.status === "empty") {
     return { kind: "empty", notices: [] };
   }
   const notices = [];
+  const missingNotice = missingSessionNotice(evidence.window?.sessionSpan);
+  if (missingNotice) notices.push(missingNotice);
   if (evidence.comparison.status === "partial") {
     notices.push("Incomplete or unpaired pilot sessions are excluded from the comparison.");
   } else if (evidence.comparison.status === "unavailable") {

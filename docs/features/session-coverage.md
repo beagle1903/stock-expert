@@ -81,13 +81,27 @@ never reads future evidence.
 ## Code
 
 - `stock_expert/session_coverage.py`: pure `trading_sessions_between`,
-  `assess_session_coverage`, and `routine_coverage_warnings`.
+  `missing_sessions_in_span`, `assess_session_coverage`, and
+  `routine_coverage_warnings`.
 - `stock_expert/database.py`: `load_session_coverage_inputs` (plain SELECTs).
 - `stock_expert/services.py`: `session_coverage`, `coverage_output`,
   `routine_session_coverage_warnings`.
 - Tests: `tests/test_session_coverage.py`, `frontend/tests/session-coverage.test.mjs`.
 
+## Strategy Lab window span (issue #77)
+
+`/api/strategy-evidence` adds `window.sessionSpan` (`null` when the window has
+no reviews): `startDate` is the earliest included review's signal date
+(`as_of_date`), `endDate` the latest included review's `review_date`, both
+inclusive. It lists `sessionCount`, `missingSessionCount`, and
+`missingSessions`: BIST sessions in that span with no operational
+(`daily_csv`/`legacy`) snapshot. Sessions between non-adjacent reviews count,
+and so does the end date if its snapshot is not stored yet. It is computed on
+read with `missing_sessions_in_span` and `load_session_coverage_inputs`; it
+never ranks or writes. Strategy Lab shows the count next to the window and a
+"Degraded evidence" notice (up to five dates, then "+N more") when above zero.
+
 ## Out of scope
 
-Backfilling missing sessions, a Strategy Lab missing-session count, and any
-change to the signal-window coverage of issue #45.
+Backfilling missing sessions and any change to the signal-window coverage of
+issue #45.

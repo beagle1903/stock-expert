@@ -37,6 +37,7 @@ import {
   evidenceDisplayState,
   evidenceWindowOptions,
   findStrategySummary,
+  windowSessionLabel,
 } from "./data/strategyEvidenceViewModel.mjs";
 import { LlmPilotView } from "./components/LlmPilotView";
 import { RoutineLauncher } from "./components/RoutineLauncher";
@@ -1293,6 +1294,13 @@ function DiagnosticsView({
           <div className="evidence-window-meta" aria-live="polite">
             <span>{evidence.window.includedReviewCount} of {evidence.window.availableReviewCount} reviews</span>
             <span>{displayDate(evidence.window.startReviewDate ?? "—")} → {displayDate(evidence.window.endReviewDate ?? "—")}</span>
+            {evidence.window.sessionSpan && (
+              <span
+                className={evidence.window.sessionSpan.missingSessionCount > 0 ? "evidence-missing-sessions needs-attention" : "evidence-missing-sessions"}
+              >
+                {windowSessionLabel(evidence)} · signal {displayDate(evidence.window.sessionSpan.startDate)} → review {displayDate(evidence.window.sessionSpan.endDate)}
+              </span>
+            )}
             {evidenceStatus === "loading" && <span><SpinnerGap className="spin" size={16} /> Updating</span>}
           </div>
           {displayState.notices.length > 0 && (

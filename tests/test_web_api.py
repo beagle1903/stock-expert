@@ -191,6 +191,105 @@ class RoutineWebApiTests(unittest.TestCase):
         self.assertEqual(evidence["comparison"]["status"], "unavailable")
         self.assertEqual(evidence["candidateEvidence"]["status"], "unavailable")
         self.assertEqual(evidence["breadth"]["status"], "unavailable")
+        self.assertIsNone(evidence["window"]["sessionSpan"])
+
+    def seed_plain_snapshot(self, snapshot_date: str, source_label: str = "daily_csv") -> None:
+        init_db(self.settings)
+        with connect(self.settings) as connection:
+            connection.execute(
+                "INSERT INTO snapshot_runs (snapshot_date, source_label, source_dir) VALUES (?, ?, 'data')",
+                (snapshot_date, source_label),
+            )
+
+    def test_strategy_evidence_reports_sessions_without_operational_snapshot(self) -> None:
+        self.seed_strategy_evidence_session(
+            signal_date="2026-07-01",
+            review_date="2026-07-02",
+            score_return=0.01,
+            bucketed_return=0.02,
+            advancer_count=2,
+        )
+        self.seed_strategy_evidence_session(
+            signal_date="2026-07-06",
+            review_date="2026-07-07",
+            score_return=0.01,
+            bucketed_return=0.02,
+            advancer_count=2,
+        )
+        self.seed_plain_snapshot("2026-07-02")
+        self.seed_plain_snapshot("2026-07-07")
+        # A non-operational repair source in the gap does not fill it.
+        self.seed_plain_snapshot("2026-07-03", source_label="yahoo_ohlcv")
+        # Snapshots outside the span do not matter.
+        self.seed_plain_snapshot("2026-06-30")
+
+        evidence = load_strategy_evidence(self.settings, window=5)
+
+        # Span 07-01 (first signal) .. 07-07 (last review); 07-04/05 are a weekend.
+        self.assertEqual(
+            evidence["window"]["sessionSpan"],
+            {
+                "startDate": "2026-07-01",
+                "endDate": "2026-07-07",
+                "sessionCount": 5,
+                "missingSessionCount": 1,
+                "missingSessions": ["2026-07-03"],
+            },
+        )
+
+    def test_strategy_evidence_counts_every_missing_session_in_span(self) -> None:
+        self.seed_strategy_evidence_session(
+            signal_date="2026-07-01",
+            review_date="2026-07-02",
+            score_return=0.01,
+            bucketed_return=0.02,
+            advancer_count=2,
+        )
+        self.seed_strategy_evidence_session(
+            signal_date="2026-07-08",
+            review_date="2026-07-09",
+            score_return=0.01,
+            bucketed_return=0.02,
+            advancer_count=2,
+        )
+
+        evidence = load_strategy_evidence(self.settings, window=5)
+
+        span = evidence["window"]["sessionSpan"]
+        self.assertEqual(span["sessionCount"], 7)
+        self.assertEqual(span["missingSessionCount"], 5)
+        self.assertEqual(
+            span["missingSessions"],
+            ["2026-07-02", "2026-07-03", "2026-07-06", "2026-07-07", "2026-07-09"],
+        )
+
+    def test_strategy_evidence_contiguous_window_has_no_missing_sessions(self) -> None:
+        for signal_date, review_date in (
+            ("2026-07-01", "2026-07-02"),
+            ("2026-07-02", "2026-07-03"),
+            ("2026-07-03", "2026-07-06"),
+        ):
+            self.seed_strategy_evidence_session(
+                signal_date=signal_date,
+                review_date=review_date,
+                score_return=0.01,
+                bucketed_return=0.02,
+                advancer_count=2,
+            )
+        self.seed_plain_snapshot("2026-07-06")
+
+        evidence = load_strategy_evidence(self.settings, window=5)
+
+        self.assertEqual(
+            evidence["window"]["sessionSpan"],
+            {
+                "startDate": "2026-07-01",
+                "endDate": "2026-07-06",
+                "sessionCount": 4,
+                "missingSessionCount": 0,
+                "missingSessions": [],
+            },
+        )
 
     def test_strategy_evidence_is_bounded_and_uses_exact_signal_snapshots(self) -> None:
         self.seed_strategy_evidence_session(

@@ -848,6 +848,7 @@ button:focus-visible {
   font-size: 14px;
 }
 .evidence-window-meta span:last-child { display: inline-flex; align-items: center; gap: 6px; }
+.evidence-window-meta .evidence-missing-sessions.needs-attention { color: var(--amber); font-weight: 600; }
 
 .evidence-notices {
   padding: 10px 14px;

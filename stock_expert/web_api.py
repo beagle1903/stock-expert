@@ -24,6 +24,7 @@ from stock_expert.database import (
     get_review_run,
     get_signal_window_coverage,
     init_db,
+    load_session_coverage_inputs,
 )
 from stock_expert.llm_pilot_api import (
     LlmPilotNotFound,
@@ -49,6 +50,7 @@ from stock_expert.services import (
     rolling_candidate_diagnostics,
     session_coverage,
 )
+from stock_expert.session_coverage import missing_sessions_in_span, trading_sessions_between
 from stock_expert.trading_calendar import (
     calendar_coverage_warnings,
     is_trading_session,
@@ -838,6 +840,23 @@ def _pilot_as_of_payload(state: Any, session_rows: list[Any], end_signal_date: d
     }
 
 
+def _strategy_window_session_span(settings: Settings, reviews: list[Any]) -> dict[str, Any]:
+    """BIST sessions from the earliest signal date to the latest review date of
+    the included reviews (both inclusive), and which have no operational
+    (``daily_csv``/``legacy``) snapshot. Read-only."""
+    start = min(date.fromisoformat(str(row["as_of_date"])) for row in reviews)
+    end = max(date.fromisoformat(str(row["review_date"])) for row in reviews)
+    inputs = load_session_coverage_inputs(settings, start, end)
+    missing = missing_sessions_in_span(start, end, (snapshot.snapshot_date for snapshot in inputs["snapshots"]))
+    return {
+        "startDate": start.isoformat(),
+        "endDate": end.isoformat(),
+        "sessionCount": len(trading_sessions_between(start, end)),
+        "missingSessionCount": len(missing),
+        "missingSessions": [day.isoformat() for day in missing],
+    }
+
+
 def load_strategy_evidence(
     settings: Settings,
     *,
@@ -879,6 +898,7 @@ def load_strategy_evidence(
                     "includedReviewCount": 0,
                     "startReviewDate": None,
                     "endReviewDate": end_review_date.isoformat() if end_review_date else None,
+                    "sessionSpan": None,
                 },
                 "pilot": _pilot_as_of_payload(state, [], None),
                 "comparison": _strategy_comparison([]),
@@ -962,6 +982,8 @@ def load_strategy_evidence(
                 )
             )
 
+    session_span = _strategy_window_session_span(settings, reviews)
+
     captured_review_ids = {int(row["review_run_id"]) for row in candidate_rows}
     if not candidate_rows:
         candidate_status = "unavailable"
@@ -1036,6 +1058,7 @@ def load_strategy_evidence(
             "includedReviewCount": len(reviews),
             "startReviewDate": str(reviews[0]["review_date"]),
             "endReviewDate": str(reviews[-1]["review_date"]),
+            "sessionSpan": session_span,
         },
         "pilot": _pilot_as_of_payload(
             state,

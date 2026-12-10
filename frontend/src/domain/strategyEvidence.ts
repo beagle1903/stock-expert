@@ -44,6 +44,13 @@ export interface StrategyEvidence {
     includedReviewCount: number;
     startReviewDate: string | null;
     endReviewDate: string | null;
+    sessionSpan: {
+      startDate: string;
+      endDate: string;
+      sessionCount: number;
+      missingSessionCount: number;
+      missingSessions: string[];
+    } | null;
   };
   pilot: {
     name: string;

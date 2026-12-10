@@ -26,6 +26,7 @@ from stock_expert.session_coverage import (
     NonSessionSnapshot,
     UnreviewedBasket,
     assess_session_coverage,
+    missing_sessions_in_span,
     routine_coverage_warnings,
     trading_sessions_between,
 )
@@ -48,6 +49,37 @@ class TradingSessionsBetweenTests(unittest.TestCase):
     def test_is_inclusive_and_empty_when_reversed(self) -> None:
         self.assertEqual(trading_sessions_between(date(2026, 6, 1), date(2026, 6, 1)), [date(2026, 6, 1)])
         self.assertEqual(trading_sessions_between(date(2026, 6, 2), date(2026, 6, 1)), [])
+
+
+class MissingSessionsInSpanTests(unittest.TestCase):
+    def test_reports_gap_in_middle_ascending(self) -> None:
+        snapshots = [date(2026, 6, 5), date(2026, 6, 1), date(2026, 6, 3)]
+        self.assertEqual(
+            missing_sessions_in_span(date(2026, 6, 1), date(2026, 6, 5), snapshots),
+            [date(2026, 6, 2), date(2026, 6, 4)],
+        )
+
+    def test_contiguous_span_has_no_missing_sessions(self) -> None:
+        days = [date(2026, 6, day) for day in range(1, 6)]
+        self.assertEqual(missing_sessions_in_span(date(2026, 6, 1), date(2026, 6, 5), days), [])
+
+    def test_reversed_span_is_empty(self) -> None:
+        self.assertEqual(missing_sessions_in_span(date(2026, 6, 5), date(2026, 6, 1), []), [])
+
+    def test_weekends_and_holidays_are_not_counted(self) -> None:
+        # 2026-05-27..29 are Kurban Bayrami closures; 05-30/31 are a weekend.
+        self.assertEqual(
+            missing_sessions_in_span(date(2026, 5, 25), date(2026, 6, 1), [date(2026, 5, 25), date(2026, 6, 1)]),
+            [date(2026, 5, 26)],
+        )
+
+    def test_dates_outside_span_and_non_sessions_are_ignored(self) -> None:
+        self.assertEqual(
+            missing_sessions_in_span(
+                date(2026, 6, 1), date(2026, 6, 2), [date(2026, 5, 30), date(2026, 6, 2), date(2026, 6, 9)]
+            ),
+            [date(2026, 6, 1)],
+        )
 
 
 class AssessSessionCoverageTests(unittest.TestCase):
