@@ -1,0 +1,196 @@
+import { evidenceWindowOptions, findStrategySummary } from "../data/strategyEvidenceViewModel.mjs";
+import type { EvidenceWindow, StrategyEvidence } from "../domain/strategyEvidence";
+import { displayDate, fixed, label, percent, ratioPercent, valueTone } from "../format";
+
+export function EvidenceWindowControl({ value, onChange }: {
+  value: EvidenceWindow;
+  onChange: (value: EvidenceWindow) => void;
+}) {
+  return (
+    <fieldset className="evidence-window-control">
+      <legend>Review window</legend>
+      <div>
+        {evidenceWindowOptions.map((option) => (
+          <button
+            type="button"
+            key={option}
+            className={value === option ? "is-selected" : ""}
+            aria-pressed={value === option}
+            onClick={() => onChange(option)}
+          >
+            {option === "all" ? "All" : `Last ${option}`}
+          </button>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
+export function PilotPanel({ evidence }: { evidence: StrategyEvidence }) {
+  const pilot = evidence.pilot;
+  return (
+    <section className="panel lab-pilot-panel" aria-labelledby="pilot-status-title">
+      <div className="lab-panel-heading">
+        <h3 id="pilot-status-title">Pilot status</h3>
+        <span className={`evidence-status evidence-status-${pilot.status}`}>{label(pilot.status)}</span>
+      </div>
+      <dl className="lab-kpi-grid">
+        <div><dt>Complete sessions</dt><dd>{pilot.completedSessions}/{pilot.thresholds.sessionTarget}</dd></div>
+        <div><dt>Bucketed wins</dt><dd>{pilot.bucketedSessionWins}/{pilot.thresholds.minimumBucketedSessionWins}</dd></div>
+        <div><dt>Compounded edge</dt><dd className={valueTone(pilot.compoundedEdge)}>{percent(pilot.compoundedEdge)}</dd></div>
+        <div><dt>Active strategy</dt><dd>{label(pilot.selectedStrategy)}</dd></div>
+      </dl>
+      <dl className="compact-list lab-thresholds">
+        <div><dt>Promotion edge</dt><dd>{percent(pilot.thresholds.promotionEdge)}</dd></div>
+        <div><dt>Rollback edge</dt><dd>{percent(pilot.thresholds.rollbackEdge)}</dd></div>
+        <div><dt>Decision</dt><dd>{label(pilot.decisionReason)}</dd></div>
+      </dl>
+    </section>
+  );
+}
+
+export function StrategyComparisonPanel({ evidence }: { evidence: StrategyEvidence }) {
+  const score = findStrategySummary(evidence, "score_ranked");
+  const bucketed = findStrategySummary(evidence, "bucketed");
+  return (
+    <section className="panel lab-comparison-panel" aria-labelledby="strategy-comparison-title">
+      <div className="lab-panel-heading">
+        <h3 id="strategy-comparison-title">Paired strategy comparison</h3>
+        <span className={`evidence-status evidence-status-${evidence.comparison.status}`}>{evidence.comparison.status}</span>
+      </div>
+      <div className="strategy-compare-grid">
+        {[score, bucketed].map((strategy) => strategy && (
+          <article key={strategy.strategy}>
+            <h4>{label(strategy.strategy)}</h4>
+            <strong className={valueTone(strategy.compoundedReturn)}>{percent(strategy.compoundedReturn)}</strong>
+            <span>Compounded return</span>
+            <dl>
+              <div><dt>Average session</dt><dd>{percent(strategy.averageSessionReturn)}</dd></div>
+              <div><dt>Pick win rate</dt><dd>{ratioPercent(strategy.pickWinRate)}</dd></div>
+              <div><dt>Evaluated picks</dt><dd>{strategy.evaluatedCount}</dd></div>
+            </dl>
+          </article>
+        ))}
+      </div>
+      <p className="evidence-coverage">
+        {evidence.comparison.completePairedSessions} complete paired sessions · {evidence.comparison.bucketedSessionWins} bucketed session wins
+        {evidence.comparison.incompletePairedSessions > 0 && ` · ${evidence.comparison.incompletePairedSessions} incomplete`}
+        {evidence.comparison.unpairedSessions > 0 && ` · ${evidence.comparison.unpairedSessions} unpaired`}
+      </p>
+    </section>
+  );
+}
+
+export function CandidateEvidencePanel({ evidence }: { evidence: StrategyEvidence }) {
+  const candidates = evidence.candidateEvidence;
+  return (
+    <section className="panel candidate-evidence-panel" aria-labelledby="candidate-evidence-title">
+      <div className="lab-panel-heading">
+        <h3 id="candidate-evidence-title">Candidate evidence</h3>
+        <span className={`evidence-status evidence-status-${candidates.status}`}>{candidates.status}</span>
+      </div>
+      <p className="evidence-coverage">{candidates.candidateCount} candidates across {candidates.sessionCount} captured sessions</p>
+      <div className="candidate-evidence-grid">
+        <div>
+          <h4>Cutoff analysis</h4>
+          <div className="table-scroll">
+            <table className="evidence-table">
+              <thead><tr><th>Cutoff</th><th>Count</th><th>Avg return</th><th>Win rate</th></tr></thead>
+              <tbody>
+                {candidates.cutoffAnalysis.cutoffs.map((row) => (
+                  <tr key={row.cutoff} className={candidates.cutoffAnalysis.bestCutoff === row.cutoff ? "is-best" : ""}>
+                    <td>{label(row.cutoff)}{candidates.cutoffAnalysis.bestCutoff === row.cutoff && <span className="best-mark">Best</span>}</td>
+                    <td>{row.count}</td><td className={valueTone(row.averageReturn)}>{percent(row.averageReturn)}</td><td>{ratioPercent(row.winRate)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div>
+          <h4>Rank bands</h4>
+          <div className="rank-band-list">
+            {candidates.rankBands.map((row) => (
+              <div key={row.band}>
+                <strong>{row.band}</strong>
+                <span>{row.count} candidates</span>
+                <b className={valueTone(row.averageReturn)}>{percent(row.averageReturn)}</b>
+                <span>{ratioPercent(row.winRate)} wins</span>
+              </div>
+            ))}
+          </div>
+          <h4>Setup penalty</h4>
+          <div className="setup-compare-list">
+            {([
+              ["Penalized", candidates.setupPenalty.penalized],
+              ["No penalty", candidates.setupPenalty.unpenalized],
+            ] as const).map(([name, row]) => (
+              <div key={name}>
+                <strong>{name}</strong><span>{row.count} candidates</span>
+                <b className={valueTone(row.averageReturn)}>{percent(row.averageReturn)}</b>
+                <span>{ratioPercent(row.winRate)} wins</span>
+              </div>
+            ))}
+          </div>
+          <p className="evidence-coverage">Average stored penalty {fixed(candidates.setupPenalty.averagePenalty)}</p>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+export function BreadthEvidencePanel({ evidence }: { evidence: StrategyEvidence }) {
+  const breadth = evidence.breadth;
+  return (
+    <section className="panel breadth-evidence-panel" aria-labelledby="breadth-evidence-title">
+      <div className="lab-panel-heading">
+        <h3 id="breadth-evidence-title">Signal-snapshot breadth</h3>
+        <span className={`evidence-status evidence-status-${breadth.status}`}>{breadth.status}</span>
+      </div>
+      <dl className="lab-kpi-grid breadth-kpis">
+        <div><dt>Average advancers</dt><dd>{breadth.averageAdvancerRatio === null ? "—" : ratioPercent(breadth.averageAdvancerRatio)}</dd></div>
+        <div><dt>Minimum</dt><dd>{breadth.minimumAdvancerRatio === null ? "—" : ratioPercent(breadth.minimumAdvancerRatio)}</dd></div>
+        <div><dt>Maximum</dt><dd>{breadth.maximumAdvancerRatio === null ? "—" : ratioPercent(breadth.maximumAdvancerRatio)}</dd></div>
+        <div><dt>Exact snapshots</dt><dd>{breadth.availableSessionCount}/{evidence.window.includedReviewCount}</dd></div>
+      </dl>
+      <div className="breadth-session-list">
+        {breadth.sessions.map((session) => (
+          <div key={session.reviewId}>
+            <span>{displayDate(session.signalDate)}</span>
+            <div className="breadth-bar" aria-label={session.advancerRatio === null ? "Breadth unavailable" : `${ratioPercent(session.advancerRatio)} advancers`}>
+              <i style={{ width: `${(session.advancerRatio ?? 0) * 100}%` }} />
+            </div>
+            <strong>{session.advancerRatio === null ? "Unavailable" : ratioPercent(session.advancerRatio)}</strong>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+export function PilotSessionTable({ evidence }: { evidence: StrategyEvidence }) {
+  return (
+    <section className="panel pilot-session-panel" aria-labelledby="pilot-session-title">
+      <h3 id="pilot-session-title">Persisted pilot sessions</h3>
+      {evidence.comparison.sessions.length === 0 ? (
+        <p className="evidence-empty-inline">No persisted pilot sessions fall inside this review window.</p>
+      ) : (
+        <div className="table-scroll">
+          <table className="evidence-table session-table">
+            <thead><tr><th>Signal date</th><th>Pair</th><th>Score-ranked</th><th>Bucketed</th></tr></thead>
+            <tbody>
+              {evidence.comparison.sessions.map((session) => (
+                <tr key={session.signalSnapshotId}>
+                  <td>{displayDate(session.signalDate)}</td>
+                  <td><span className={`evidence-status evidence-status-${session.pairStatus}`}>{session.pairStatus}</span></td>
+                  <td className={session.scoreRanked ? valueTone(session.scoreRanked.averageReturn) : "neutral"}>{session.scoreRanked ? percent(session.scoreRanked.averageReturn) : "—"}</td>
+                  <td className={session.bucketed ? valueTone(session.bucketed.averageReturn) : "neutral"}>{session.bucketed ? percent(session.bucketed.averageReturn) : "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
