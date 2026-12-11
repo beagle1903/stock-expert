@@ -51,6 +51,7 @@ Environment: `STOCK_EXPERT_DB_PATH` (also settable in `.env`) overrides the DB; 
 
 ## Frontend conventions
 
-- Layering: `src/domain/*` types → `src/data/*Repository.ts` (HTTP adapters) and `*ViewModel.mjs` (pure, unit-tested by `frontend/tests`) → `src/hooks/*` → `App.tsx`. Components consume view models, never Python/SQLite concerns.
+- Layering: `src/domain/*` types → `src/data/*Repository.ts` (HTTP adapters) and `*ViewModel.mjs` (pure, unit-tested by `frontend/tests`) → `src/hooks/*` → `src/views/*` (one per nav entry) built from `src/components/*` → `App.tsx`, which only wires navigation, the URL, and data hooks. Shared number/date formatting is in `src/format.ts`; the nav list is in `src/navigation.ts`. Components consume view models, never Python/SQLite concerns.
+- Render tests (`frontend/tests/view-render.test.mjs`) load `.tsx` through Vite's `ssrLoadModule` and render with `react-dom/server`; no DOM or test-renderer dependency.
 - `scripts/dev.mjs` + `scripts/watchdog.mjs` own process start/reuse, pid/log files in `.test_tmp/`, and a ≥5-minute post-boot health observation.
 - UI direction (see `frontend/AGENTS.md`): dark Evidence Console, select-and-inspect, only show metrics backed by persisted entities; show empty/partial/unavailable states when evidence can be absent.

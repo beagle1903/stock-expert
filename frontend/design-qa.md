@@ -102,3 +102,17 @@ final result: passed
   Runs is reachable at 1440x700 and 1366x650.
 - Session history uses `aria-current` row buttons like Reviews and
   Snapshots.
+
+## Split views and linkable selection (issue #54)
+
+- `App.tsx` was split into `src/views/*` and `src/components/*` with the
+  markup and class names moved verbatim; no styling changed.
+- Checked in the browser pane against a copy of the main database:
+  `?view=reviews&review=139` and `?view=snapshots&snapshot=185` reopen that
+  row; Newer/Older, history rows, and nav clicks rewrite the URL; an unknown
+  id (`review=99999`, `snapshot=99999`) shows the newest row plus an amber
+  notice naming the missing id; `?view=overview&review=139` drops `review`.
+- React StrictMode loads the dashboard twice in dev, so a linked id must
+  survive repeated loads; it is cleared only when the operator picks a row.
+
+final result: passed

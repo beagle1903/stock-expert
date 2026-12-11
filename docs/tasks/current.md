@@ -44,6 +44,7 @@
 
 - Dark Evidence Console implemented under `frontend/`. Every evidence panel reads live loopback APIs; the orphaned mock fixture is removed.
 - Boot distinguishes loading, empty basket, and API error. Error copy is not the empty-basket message.
+- GitHub issue #54: `App.tsx` is split into `src/views/*` and `src/components/*` and only wires navigation, the URL, and data hooks; `?review=` and `?snapshot=` make the selected review or snapshot linkable. Render tests cover the boot error, loading, and empty-basket states.
 - Responsive browser and design QA are recorded in `frontend/design-qa.md`.
 - Python strategy and SQLite behavior are unchanged.
 - Data & Runs now has a loopback-only persisted routine launcher with holiday/missed-day routing, CSV readiness checks, confirmation, progress, and result IDs.
