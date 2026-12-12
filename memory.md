@@ -39,6 +39,7 @@ See `AGENTS.md`, the single source of agent instructions.
 | `llm_strategy_runs` rows are permanent and insert-once per (snapshot, model, prompt version); an update trigger aborts edits. | A model or prompt change (or a retired free model) needs a new `model_id`/`prompt_version`; transient failures are retried before the insert. `docs/features/llm-strategy.md` |
 | The OpenRouter key lives only in `Settings.openrouter_api_key` and is scrubbed from every stored or returned string. | Never in DB, logs, or exceptions. `docs/features/llm-strategy.md` |
 | Bad LLM settings warn once and fall back to defaults. | They must never break `routine`, `review`, or the web API. `docs/features/llm-strategy.md` |
+| Universe benchmark rows (`review_universe_benchmarks`) are insert-once with the review; legacy reviews stay `not_captured`, and the 20-session excess guardrail only flags, never switches strategy. | #42. `docs/features/review.md` |
 | Evidence Console panels are live loopback reads with no mock fixtures; an API boot error is shown distinctly from an empty basket. | #13. `docs/features/dashboard.md` |
 | The dashboard's latest picks come from the newest signal-date snapshot that owns persisted picks. | Later price-only or repair snapshots must not hide the basket. `docs/features/dashboard.md` |
 | Web boot and reuse run through the launcher-owned watchdog (at least five minutes). | `docs/features/dashboard.md`, `docs/context/decisions.md` |
@@ -58,7 +59,7 @@ See `AGENTS.md`, the single source of agent instructions.
 - Data folder names are the target trade day; the contents are stored under the previous session as the signal date. Folders can be dated ahead of today, so check both dates.
 - A local `.env` `STOCK_EXPERT_DB_PATH` wins over branch-based DB selection; unknown git state uses an isolated DB.
 - `snapshot_runs.imported_at` is UTC; local time is UTC+3.
-- `CliRoutineTests` uses the relative `data/test.db`: any new `routine` output that reads SQLite must be patched in its `setUp` (as `check_review_evidence`, `published_signal_window`, `llm_shadow_pilot_output`, and `routine_session_coverage_warnings` are) or the test creates that file in the repo.
+- `CliRoutineTests` uses the relative `data/test.db`: any new `routine` output that reads SQLite must be patched in its `setUp` (as `check_review_evidence`, `published_signal_window`, `llm_shadow_pilot_output`, `routine_session_coverage_warnings`, and `universe_guardrail_output` are) or the test creates that file in the repo.
 - Use workspace-local temp dirs (`.test_tmp/`, ignored) for tests; OS temp dirs are less reliable here.
 - The literal `DOCS_NOT_NEEDED` token anywhere in `docs/tasks/current.md` turns the docs gate off for every change and fails the hook tests. Describe the marker in words there; put a real marker in the final assistant message. `docs/context/docs-stop-hook.md`
 - The docs Stop hook gates `.claude/` and `scripts/` except `.claude/settings.local.json` and `.claude/launch.json`; review it under `/hooks` after changing a hook definition.

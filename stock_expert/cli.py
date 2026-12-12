@@ -25,6 +25,7 @@ from stock_expert.services import (
     review_output,
     routine_session_coverage_warnings,
     session_coverage,
+    universe_guardrail_output,
 )
 from stock_expert.signal_window import signal_window_warning
 from stock_expert.trading_calendar import (
@@ -348,6 +349,9 @@ def main() -> int:
         print()
         print("Review:")
         print(persisted_review_output)
+        print()
+        print("Universe Guardrail:")
+        print(universe_guardrail_output(settings))
         print()
         print("Score-Ranked vs Bucketed Review Comparison:")
         print(

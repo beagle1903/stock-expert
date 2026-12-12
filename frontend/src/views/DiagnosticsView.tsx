@@ -7,6 +7,7 @@ import {
   PilotPanel,
   PilotSessionTable,
   StrategyComparisonPanel,
+  UniverseBenchmarkPanel,
 } from "../components/StrategyLabPanels";
 import { evidenceDisplayState, windowSessionLabel } from "../data/strategyEvidenceViewModel.mjs";
 import type { Pick } from "../domain/dashboard";
@@ -38,7 +39,7 @@ export function DiagnosticsView({
   return (
     <div className="diagnostics-view">
       <header className="strategy-lab-header">
-        <div><h2>Strategy evidence lab</h2><p>Persisted reviews, candidate outcomes, pilot sessions, and exact signal snapshots.</p></div>
+        <div><h2>Strategy evidence lab</h2><p>Persisted reviews, universe benchmark, candidate outcomes, pilot sessions, and exact signal snapshots.</p></div>
         <EvidenceWindowControl value={evidenceWindow} onChange={onEvidenceWindowChange} />
       </header>
       {evidenceStatus === "loading" && !evidence && (
@@ -68,6 +69,7 @@ export function DiagnosticsView({
             <div className="evidence-notices" role="status">{displayState.notices.map((notice) => <p key={notice}>{notice}</p>)}</div>
           )}
           <div className="lab-summary-grid"><PilotPanel evidence={evidence} /><StrategyComparisonPanel evidence={evidence} /></div>
+          <UniverseBenchmarkPanel evidence={evidence} />
           <CandidateEvidencePanel evidence={evidence} />
           <div className="lab-detail-grid"><BreadthEvidencePanel evidence={evidence} /><PilotSessionTable evidence={evidence} /></div>
         </>

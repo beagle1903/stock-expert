@@ -56,6 +56,8 @@ export function evidenceDisplayState(evidence) {
   } else if (evidence.comparison.status === "unavailable") {
     notices.push("No persisted paired pilot sessions are available in this review window.");
   }
+  const benchmarkNotice = universeBenchmarkNotice(evidence.universeBenchmark);
+  if (benchmarkNotice) notices.push(benchmarkNotice);
   if (evidence.candidateEvidence.status !== "available") {
     notices.push("Some reviews do not contain persisted candidate outcomes.");
   }
@@ -71,4 +73,65 @@ export function findStrategySummary(evidence, strategy) {
 
 export function findEvidencePattern(evidence, pattern) {
   return evidence?.candidateEvidence.patterns.find((row) => row.pattern === pattern) ?? null;
+}
+
+// Issue #42: reviews stored before the universe benchmark existed are
+// not_captured and are never recomputed from later data.
+export function universeBenchmarkNotice(benchmark) {
+  if (!benchmark || benchmark.status === "captured") return null;
+  if (benchmark.status === "not_captured") {
+    return "No review in this window has a stored universe benchmark. Reviews persisted before it existed are not captured and are never recomputed.";
+  }
+  const count = benchmark.notCapturedSessionCount;
+  return `${count} review${count === 1 ? "" : "s"} in this window predate${count === 1 ? "s" : ""} the universe benchmark (not captured); `
+    + `excess return covers the ${benchmark.capturedSessionCount} captured session${benchmark.capturedSessionCount === 1 ? "" : "s"} only.`;
+}
+
+function signedPercent(value) {
+  return `${value > 0 ? "+" : ""}${(value * 100).toFixed(2)}%`;
+}
+
+export function guardrailDisplay(guardrail) {
+  if (!guardrail) {
+    return { tone: "pending", title: "Not available", detail: "No guardrail evidence was returned." };
+  }
+  const target = guardrail.sessionTarget;
+  const threshold = signedPercent(guardrail.minimumMeanExcessReturn);
+  const mean = guardrail.meanExcessReturn === null ? "—" : signedPercent(guardrail.meanExcessReturn);
+  const suffix = "Flag only: it never switches strategy.";
+  if (guardrail.status === "not_applicable") {
+    return {
+      tone: "pending",
+      title: "Not applicable",
+      detail: `The pilot is ${guardrail.pilotStatus.replaceAll("_", " ")} as of this window; the guardrail watches the promoted bucketed strategy only. ${suffix}`,
+    };
+  }
+  if (guardrail.status === "insufficient_data") {
+    return {
+      tone: "pending",
+      title: "Insufficient data",
+      detail: `${guardrail.sessionCount} of ${target} captured bucketed sessions (mean excess ${mean}); no pass or fail until ${target} exist. ${suffix}`,
+    };
+  }
+  const range = `review dates ${guardrail.startReviewDate} to ${guardrail.endReviewDate}`;
+  if (guardrail.status === "flag") {
+    return {
+      tone: "flag",
+      title: "Flagged",
+      detail: `Latest ${target} sessions average ${mean} excess vs the equal-weight universe, below the ${threshold} threshold (${range}). ${suffix}`,
+    };
+  }
+  return {
+    tone: "pass",
+    title: "Pass",
+    detail: `Latest ${target} sessions average ${mean} excess vs the equal-weight universe, at or above the ${threshold} threshold (${range}). ${suffix}`,
+  };
+}
+
+// "—" when no review in the window has a stored benchmark, so not_captured
+// never reads as zero sessions beaten.
+export function beatingUniverseLabel(benchmark) {
+  if (!benchmark || benchmark.capturedSessionCount === 0) return "—";
+  const base = `${benchmark.sessionsBeatingUniverse}/${benchmark.capturedSessionCount}`;
+  return benchmark.notCapturedSessionCount > 0 ? `${base} captured` : base;
 }

@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlparse
 
+from stock_expert.benchmark import benchmark_session, benchmark_window_summary, evaluate_universe_guardrail
 from stock_expert.config import Settings, get_settings
 from stock_expert.constants import MIN_DAILY_WIN_RETURN
 from stock_expert.database import (
@@ -25,6 +26,7 @@ from stock_expert.database import (
     get_signal_window_coverage,
     init_db,
     load_session_coverage_inputs,
+    review_benchmark_rows_conn,
 )
 from stock_expert.llm_pilot_api import (
     LlmPilotNotFound,
@@ -889,6 +891,9 @@ def load_strategy_evidence(
             "SELECT * FROM strategy_pilot_state WHERE pilot_name = ?",
             (PILOT_NAME,),
         ).fetchone()
+        benchmark_sessions = [
+            benchmark_session(row) for row in review_benchmark_rows_conn(connection, end_review_date)
+        ]
         if not reviews:
             return {
                 "status": "empty",
@@ -902,6 +907,8 @@ def load_strategy_evidence(
                 },
                 "pilot": _pilot_as_of_payload(state, [], None),
                 "comparison": _strategy_comparison([]),
+                "universeBenchmark": benchmark_window_summary([]),
+                "universeGuardrail": evaluate_universe_guardrail([], None),
                 "candidateEvidence": {
                     "status": "unavailable",
                     "capturedReviewCount": 0,
@@ -1050,6 +1057,19 @@ def load_strategy_evidence(
             and date.fromisoformat(str(review["as_of_date"])) >= pilot_start
         ]
 
+    pilot_payload = _pilot_as_of_payload(
+        state,
+        cumulative_session_rows,
+        date.fromisoformat(str(reviews[-1]["as_of_date"])),
+    )
+    included_review_ids = set(review_ids)
+    selected_end_id = int(reviews[-1]["id"])
+    guardrail_sessions: list[dict[str, Any]] = []
+    for session in benchmark_sessions:
+        guardrail_sessions.append(session)
+        if session["reviewId"] == selected_end_id:
+            break
+
     return {
         "status": "available",
         "window": {
@@ -1060,14 +1080,17 @@ def load_strategy_evidence(
             "endReviewDate": str(reviews[-1]["review_date"]),
             "sessionSpan": session_span,
         },
-        "pilot": _pilot_as_of_payload(
-            state,
-            cumulative_session_rows,
-            date.fromisoformat(str(reviews[-1]["as_of_date"])),
-        ),
+        "pilot": pilot_payload,
         "comparison": _strategy_comparison(
             selected_session_rows,
             expected_pilot_sessions,
+        ),
+        "universeBenchmark": benchmark_window_summary(
+            [session for session in benchmark_sessions if session["reviewId"] in included_review_ids]
+        ),
+        "universeGuardrail": evaluate_universe_guardrail(
+            guardrail_sessions,
+            str(pilot_payload["status"]),
         ),
         "candidateEvidence": candidate_evidence,
         "breadth": {

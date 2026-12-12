@@ -40,7 +40,7 @@
 
 ## Persistence
 
-- SQLite tables: `snapshot_runs`, `snapshot_mapping_failures`, `stocks`, `signals`, `picks`, `weights`, `market_snapshots`, `review_runs`, `review_pick_results`, `review_missed_mover_results`, `candidate_outcomes`, `strategy_pilot_state`, `strategy_pilot_picks`, `strategy_pilot_sessions`, `signal_window_coverage`
+- SQLite tables: `snapshot_runs`, `snapshot_mapping_failures`, `stocks`, `signals`, `picks`, `weights`, `market_snapshots`, `review_runs`, `review_pick_results`, `review_missed_mover_results`, `candidate_outcomes`, `strategy_pilot_state`, `strategy_pilot_picks`, `strategy_pilot_sessions`, `signal_window_coverage`, `review_universe_benchmarks` (insert-once per review, issue #42)
 - `snapshot_runs` stores each live CSV import; market rows, signals, and picks reference a snapshot id
 - Date-based operational reads allow-list `daily_csv` and `legacy` snapshot runs (`_OPERATIONAL_SNAPSHOT_SQL`), so Yahoo backfill (`yahoo_ohlcv`), ad-hoc repair runs (`yahoo_history_browser`), and any future label cannot enter ranking or review price windows
 - Daily snapshot publication is one transaction covering the run, market rows, price rows, and optional captured provenance (`provenance_captured=1` plus up to 50 mapping-failure names). `create_snapshot_run` and other non-CSV paths leave provenance uncaptured.

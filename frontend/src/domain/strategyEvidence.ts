@@ -36,6 +36,43 @@ export interface PilotSessionEvidence {
   pairStatus: "complete" | "incomplete" | "unpaired";
 }
 
+export interface UniverseBenchmarkSession {
+  reviewId: number;
+  signalDate: string;
+  reviewDate: string;
+  strategyVersion: string;
+  status: "captured" | "not_captured";
+  picksReturn: number;
+  universeMeanReturn: number | null;
+  universeMedianReturn: number | null;
+  universeSize: number | null;
+  reviewSnapshotId: number | null;
+  excessReturn: number | null;
+}
+
+export interface UniverseBenchmark {
+  status: "captured" | "partial" | "not_captured";
+  capturedSessionCount: number;
+  notCapturedSessionCount: number;
+  picksCompoundedReturn: number | null;
+  universeCompoundedReturn: number | null;
+  meanExcessReturn: number | null;
+  sessionsBeatingUniverse: number;
+  sessions: UniverseBenchmarkSession[];
+}
+
+export interface UniverseGuardrail {
+  status: "not_applicable" | "insufficient_data" | "pass" | "flag";
+  pilotStatus: string;
+  sessionTarget: number;
+  minimumMeanExcessReturn: number;
+  sessionCount: number;
+  meanExcessReturn: number | null;
+  sessionsBeatingUniverse: number;
+  startReviewDate: string | null;
+  endReviewDate: string | null;
+}
+
 export interface StrategyEvidence {
   status: "available" | "empty";
   window: {
@@ -81,6 +118,8 @@ export interface StrategyEvidence {
     strategies: StrategySummary[];
     sessions: PilotSessionEvidence[];
   };
+  universeBenchmark: UniverseBenchmark;
+  universeGuardrail: UniverseGuardrail;
   candidateEvidence: {
     status: EvidenceAvailability;
     capturedReviewCount: number;

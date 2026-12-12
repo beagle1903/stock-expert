@@ -66,6 +66,16 @@
 
 ## Active Enhancement
 
+- GitHub issue #42 (universe benchmark) is on `claude/universe-benchmark-854684`:
+  new persisted reviews store the equal-weight universe mean, median, and
+  size of the review-date snapshot once, in the review transaction
+  (`review_universe_benchmarks`, triggers block edits); older reviews read
+  `not_captured`. `/api/strategy-evidence` and the Strategy Lab show
+  excess return per review and per window, and a 20-session
+  mean-excess guardrail for the promoted bucketed strategy flags in the
+  Strategy Lab and `routine` output only. Picks, ranking, baskets, and the
+  LLM shadow pilot are unchanged. See `docs/features/review.md`.
+
 - GitHub issue #44 (session coverage report) is on `session-coverage-report`:
   a read-only `coverage` CLI command, `GET /api/coverage`, and a "Session
   coverage" panel in Data & Runs list trading sessions with no operational

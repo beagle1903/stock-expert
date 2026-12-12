@@ -929,5 +929,84 @@ class CliLlmShadowRoutineTests(LlmShadowPilotTestCase):
         self._no_llm_rows(settings)
 
 
+class UniverseBenchmarkReviewTransactionTests(LlmShadowPilotTestCase):
+    """Issue #42: the universe benchmark rides in the review transaction that
+    also writes the LLM shadow pilot sessions."""
+
+    def _counts(self, settings: Settings) -> dict[str, int]:
+        with connect(settings) as conn:
+            return {
+                "reviews": int(conn.execute("SELECT COUNT(*) FROM review_runs").fetchone()[0]),
+                "benchmarks": int(conn.execute("SELECT COUNT(*) FROM review_universe_benchmarks").fetchone()[0]),
+                "sessions": int(conn.execute("SELECT COUNT(*) FROM strategy_pilot_sessions").fetchone()[0]),
+            }
+
+    def test_review_with_llm_baskets_stores_benchmark_with_llm_sessions(self) -> None:
+        settings = self._settings("benchmark_ok")
+        self._seed(settings)
+        self._publish(settings, runner=FakeRunner("ok"))
+        returns = self._seed_review_day(settings)
+        picks_before = self._persisted_picks(settings)
+
+        review_output(settings, TRADE_DATE)
+
+        with connect(settings) as conn:
+            benchmark = dict(conn.execute("SELECT * FROM review_universe_benchmarks").fetchone())
+            review = dict(conn.execute("SELECT id FROM review_runs").fetchone())
+            llm_sessions = int(
+                conn.execute(
+                    "SELECT COUNT(*) FROM strategy_pilot_sessions WHERE pilot_name LIKE 'llm-rerank:%'"
+                ).fetchone()[0]
+            )
+        values = sorted(returns.values())
+        self.assertEqual(benchmark["review_run_id"], review["id"])
+        self.assertEqual(benchmark["review_date"], TRADE_DATE.isoformat())
+        self.assertEqual(benchmark["universe_size"], 8)
+        self.assertAlmostEqual(benchmark["mean_return"], sum(values) / len(values), places=6)
+        self.assertAlmostEqual(benchmark["median_return"], (values[3] + values[4]) / 2, places=6)
+        self.assertEqual(benchmark["review_snapshot_id"], get_latest_snapshot_id(settings, TRADE_DATE))
+        self.assertEqual(llm_sessions, 2)
+        # Picks and baskets are untouched by the benchmark.
+        self.assertEqual(self._persisted_picks(settings), picks_before)
+
+        # A rerun of the same review never rewrites the stored benchmark.
+        review_output(settings, TRADE_DATE)
+        with connect(settings) as conn:
+            self.assertEqual(dict(conn.execute("SELECT * FROM review_universe_benchmarks").fetchone()), benchmark)
+
+    def test_llm_session_failure_rolls_back_review_and_benchmark(self) -> None:
+        settings = self._settings("benchmark_atomic")
+        self._seed(settings)
+        self._publish(settings, runner=FakeRunner("ok"))
+        self._seed_review_day(settings)
+        before = self._counts(settings)
+
+        with patch(
+            "stock_expert.database._insert_llm_shadow_pilot_results_conn",
+            side_effect=sqlite3.OperationalError("llm session write failed"),
+        ):
+            with self.assertRaises(sqlite3.OperationalError):
+                review_output(settings, TRADE_DATE)
+        self.assertEqual(self._counts(settings), before)
+        self.assertEqual(before["benchmarks"], 0)
+
+        review_output(settings, TRADE_DATE)
+        after = self._counts(settings)
+        self.assertEqual(after["reviews"], 1)
+        self.assertEqual(after["benchmarks"], 1)
+        self.assertGreater(after["sessions"], before["sessions"])
+
+    def test_dry_run_review_writes_no_benchmark(self) -> None:
+        settings = self._settings("benchmark_dry")
+        self._seed(settings)
+        self._publish(settings, runner=FakeRunner("ok"))
+        self._seed_review_day(settings)
+        before = self._counts(settings)
+
+        review_output(settings, TRADE_DATE, dry_run=True)
+
+        self.assertEqual(self._counts(settings), before)
+
+
 if __name__ == "__main__":
     unittest.main()

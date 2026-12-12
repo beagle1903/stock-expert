@@ -1,4 +1,4 @@
-import type { EvidenceWindow, StrategyEvidence, StrategySummary, EvidenceMetricSummary } from "../domain/strategyEvidence";
+import type { EvidenceWindow, StrategyEvidence, StrategySummary, EvidenceMetricSummary, UniverseBenchmark, UniverseGuardrail } from "../domain/strategyEvidence";
 import type { ViewKey } from "../domain/dashboard";
 
 export const evidenceWindowOptions: EvidenceWindow[];
@@ -25,3 +25,10 @@ export function findEvidencePattern(
   evidence: StrategyEvidence | null,
   pattern: string,
 ): (EvidenceMetricSummary & { pattern: string }) | null;
+export function universeBenchmarkNotice(benchmark: UniverseBenchmark | null | undefined): string | null;
+export function guardrailDisplay(guardrail: UniverseGuardrail | null | undefined): {
+  tone: "pending" | "pass" | "flag";
+  title: string;
+  detail: string;
+};
+export function beatingUniverseLabel(benchmark: UniverseBenchmark | null | undefined): string;

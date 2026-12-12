@@ -7,7 +7,10 @@ import {
   evidenceDisplayState,
   evidenceWindowOptions,
   findEvidencePattern,
+  beatingUniverseLabel,
   findStrategySummary,
+  guardrailDisplay,
+  universeBenchmarkNotice,
   windowSessionLabel,
 } from "../src/data/strategyEvidenceViewModel.mjs";
 
@@ -158,4 +161,66 @@ test("adds no session notice when an available payload has no session span", () 
 test("has no session label without a session span", () => {
   assert.equal(windowSessionLabel(null), null);
   assert.equal(windowSessionLabel({ status: "empty", window: { sessionSpan: null } }), null);
+});
+
+function guardrail(overrides = {}) {
+  return {
+    status: "insufficient_data",
+    pilotStatus: "promoted",
+    sessionTarget: 20,
+    minimumMeanExcessReturn: 0,
+    sessionCount: 4,
+    meanExcessReturn: 0.0123,
+    sessionsBeatingUniverse: 3,
+    startReviewDate: "2026-12-01",
+    endReviewDate: "2026-12-04",
+    ...overrides,
+  };
+}
+
+test("universe benchmark notice explains not-captured legacy reviews", () => {
+  assert.equal(universeBenchmarkNotice({ status: "captured" }), null);
+  assert.equal(universeBenchmarkNotice(undefined), null);
+  assert.match(
+    universeBenchmarkNotice({ status: "not_captured", capturedSessionCount: 0, notCapturedSessionCount: 10 }),
+    /not captured and are never recomputed/,
+  );
+  assert.equal(
+    universeBenchmarkNotice({ status: "partial", capturedSessionCount: 3, notCapturedSessionCount: 7 }),
+    "7 reviews in this window predate the universe benchmark (not captured); excess return covers the 3 captured sessions only.",
+  );
+  const state = evidenceDisplayState(fixture({
+    universeBenchmark: { status: "partial", capturedSessionCount: 1, notCapturedSessionCount: 1 },
+  }));
+  assert.equal(state.kind, "partial");
+  assert.match(state.notices.join(" "), /1 review in this window predates the universe benchmark/);
+});
+
+test("guardrail display separates insufficient data from pass and flag", () => {
+  const insufficient = guardrailDisplay(guardrail());
+  assert.equal(insufficient.tone, "pending");
+  assert.equal(insufficient.title, "Insufficient data");
+  assert.match(insufficient.detail, /4 of 20 captured bucketed sessions \(mean excess \+1\.23%\)/);
+  assert.match(insufficient.detail, /never switches strategy/);
+
+  const passed = guardrailDisplay(guardrail({ status: "pass", sessionCount: 20 }));
+  assert.equal(passed.tone, "pass");
+  assert.match(passed.detail, /at or above the 0\.00% threshold \(review dates 2026-12-01 to 2026-12-04\)/);
+
+  const flagged = guardrailDisplay(guardrail({ status: "flag", sessionCount: 20, meanExcessReturn: -0.004 }));
+  assert.equal(flagged.tone, "flag");
+  assert.equal(flagged.title, "Flagged");
+  assert.match(flagged.detail, /-0\.40% excess/);
+
+  const notApplicable = guardrailDisplay(guardrail({ status: "not_applicable", pilotStatus: "rolled_back" }));
+  assert.equal(notApplicable.title, "Not applicable");
+  assert.match(notApplicable.detail, /pilot is rolled back/);
+  assert.equal(guardrailDisplay(null).tone, "pending");
+});
+
+test("sessions beating universe never shows not_captured as zero", () => {
+  assert.equal(beatingUniverseLabel({ capturedSessionCount: 0, notCapturedSessionCount: 10, sessionsBeatingUniverse: 0 }), "—");
+  assert.equal(beatingUniverseLabel(undefined), "—");
+  assert.equal(beatingUniverseLabel({ capturedSessionCount: 5, notCapturedSessionCount: 0, sessionsBeatingUniverse: 3 }), "3/5");
+  assert.equal(beatingUniverseLabel({ capturedSessionCount: 3, notCapturedSessionCount: 7, sessionsBeatingUniverse: 2 }), "2/3 captured");
 });

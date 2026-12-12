@@ -45,6 +45,10 @@ class CliRoutineTests(unittest.TestCase):
         coverage_check = patch("stock_expert.cli.routine_session_coverage_warnings", return_value=[])
         coverage_check.start()
         self.addCleanup(coverage_check.stop)
+        # And for the universe guardrail read; CliUniverseGuardrailTests covers it.
+        guardrail_report = patch("stock_expert.cli.universe_guardrail_output", return_value="universe guardrail")
+        self.universe_guardrail_output = guardrail_report.start()
+        self.addCleanup(guardrail_report.stop)
 
     def test_parser_rejects_midday_routine(self) -> None:
         parser = cli.build_parser()
@@ -301,6 +305,9 @@ class CliRoutineTests(unittest.TestCase):
         self.assertLess(calls.index("initialize"), calls.index("review"))
         self.assertLess(calls.index("review"), calls.index("picks"))
         self.assertLess(output.index("Pick List:"), output.index("Review:"))
+        self.assertIn("Universe Guardrail:\nuniverse guardrail", output)
+        self.assertLess(output.index("Review:"), output.index("Universe Guardrail:"))
+        self.universe_guardrail_output.assert_called_once_with(self.settings)
 
     def test_routine_uses_persisted_review(self) -> None:
         with (

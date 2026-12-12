@@ -962,6 +962,20 @@ button:focus-visible {
 .strategy-compare-grid dt { color: var(--muted); }
 .strategy-compare-grid dd { margin: 0; text-align: right; }
 .evidence-coverage { margin: 16px 0 0; color: var(--muted); }
+.universe-benchmark-panel .universe-benchmark-definition { margin: 0 0 14px; }
+.evidence-status-guardrail-pass { border-color: #1f7268; color: var(--teal); background: #0d2928; }
+.evidence-status-guardrail-flag { border-color: #804254; color: var(--rose); background: #2c121a; }
+.evidence-status-captured,
+.evidence-status-not_captured,
+.evidence-status-guardrail-pending { border-color: var(--line-strong); color: var(--muted); background: var(--surface-quiet); }
+.universe-guardrail { margin-top: 14px; padding: 12px 14px; border: 1px solid var(--line-strong); border-radius: 5px; background: var(--surface-quiet); }
+.universe-guardrail > div { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.universe-guardrail p { margin: 8px 0 0; color: var(--muted); }
+.universe-guardrail-flag { border-color: #804254; }
+.universe-guardrail-pass { border-color: #1f7268; }
+.universe-session-scroll { margin-top: 14px; max-height: 320px; overflow: auto; }
+.universe-session-table thead th { position: sticky; top: 0; z-index: 1; background: var(--surface); }
+.universe-session-table td.universe-not-captured { color: var(--muted); }
 
 .candidate-evidence-grid {
   display: grid;
