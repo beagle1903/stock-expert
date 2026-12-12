@@ -7,6 +7,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Iterable, Iterator, TypedDict
 
 from stock_expert.config import Settings
+from stock_expert.benchmark import UniverseBenchmark
 from stock_expert.constants import MIN_DAILY_WIN_RETURN, STRATEGY_FAMILY_QUANT
 from stock_expert.models import (
     LlmShadowPublication,
@@ -319,6 +320,29 @@ CREATE TRIGGER IF NOT EXISTS llm_strategy_runs_immutable
 BEFORE UPDATE ON llm_strategy_runs
 BEGIN
     SELECT RAISE(ABORT, 'llm_strategy_runs rows are immutable evidence');
+END;
+
+CREATE TABLE IF NOT EXISTS review_universe_benchmarks (
+    review_run_id INTEGER PRIMARY KEY,
+    review_date TEXT NOT NULL,
+    review_snapshot_id INTEGER,
+    universe_size INTEGER NOT NULL,
+    mean_return REAL NOT NULL,
+    median_return REAL NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (review_run_id) REFERENCES review_runs(id)
+);
+
+CREATE TRIGGER IF NOT EXISTS review_universe_benchmarks_immutable
+BEFORE UPDATE ON review_universe_benchmarks
+BEGIN
+    SELECT RAISE(ABORT, 'review_universe_benchmarks rows are immutable evidence');
+END;
+
+CREATE TRIGGER IF NOT EXISTS review_universe_benchmarks_no_delete
+BEFORE DELETE ON review_universe_benchmarks
+BEGIN
+    SELECT RAISE(ABORT, 'review_universe_benchmarks rows are immutable evidence');
 END;
 
 CREATE INDEX IF NOT EXISTS idx_snapshot_runs_date_id
@@ -1510,6 +1534,8 @@ def persist_review_bundle(
     strategy_version: str = "score-v1",
     pilot_target_prices: dict[str, object] | None = None,
     missed_movers: Iterable[dict[str, object]] | None = None,
+    universe_benchmark: UniverseBenchmark | None = None,
+    review_snapshot_id: int | None = None,
 ) -> tuple[int, bool]:
     init_db(settings)
     pick_rows = list(picks)
@@ -1567,6 +1593,25 @@ def persist_review_bundle(
         _insert_candidate_outcomes_conn(conn, review_run_id, as_of, review_date, outcome_rows)
         if missed_mover_rows is not None:
             _insert_review_missed_movers_conn(conn, review_run_id, missed_mover_rows)
+        if universe_benchmark is not None:
+            # Insert-once with the review row (issue #42); triggers block edits.
+            conn.execute(
+                """
+                INSERT INTO review_universe_benchmarks (
+                    review_run_id, review_date, review_snapshot_id,
+                    universe_size, mean_return, median_return
+                )
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    review_run_id,
+                    review_date.isoformat(),
+                    review_snapshot_id,
+                    universe_benchmark.universe_size,
+                    universe_benchmark.mean_return,
+                    universe_benchmark.median_return,
+                ),
+            )
         if signal_snapshot_id is not None and pilot_target_prices is not None:
             _insert_strategy_pilot_results_conn(
                 conn,
@@ -2112,6 +2157,33 @@ def get_top_movers(settings: Settings, as_of: date, days: int, limit: int = 10) 
                 (*snapshot_ids, limit),
             )
         )
+
+
+def review_benchmark_rows_conn(
+    conn: sqlite3.Connection,
+    end_review_date: date | None = None,
+) -> list[sqlite3.Row]:
+    """Every review with its stored universe benchmark (NULLs when not
+    captured), oldest first. Read-only; never recomputes a benchmark."""
+    where = ""
+    params: list[object] = []
+    if end_review_date is not None:
+        where = "WHERE r.review_date <= ?"
+        params.append(end_review_date.isoformat())
+    return list(
+        conn.execute(
+            f"""
+            SELECT r.id AS review_run_id, r.as_of_date, r.review_date, r.avg_return,
+                   r.strategy_version, b.universe_size, b.mean_return AS universe_mean_return,
+                   b.median_return AS universe_median_return, b.review_snapshot_id
+            FROM review_runs r
+            LEFT JOIN review_universe_benchmarks b ON b.review_run_id = r.id
+            {where}
+            ORDER BY r.review_date, r.id
+            """,
+            params,
+        )
+    )
 
 
 def get_prices_for_date(settings: Settings, target_date: date) -> list[PriceBar]:

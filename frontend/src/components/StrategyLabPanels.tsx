@@ -1,4 +1,4 @@
-import { evidenceWindowOptions, findStrategySummary } from "../data/strategyEvidenceViewModel.mjs";
+import { beatingUniverseLabel, evidenceWindowOptions, findStrategySummary, guardrailDisplay } from "../data/strategyEvidenceViewModel.mjs";
 import type { EvidenceWindow, StrategyEvidence } from "../domain/strategyEvidence";
 import { displayDate, fixed, label, percent, ratioPercent, valueTone } from "../format";
 
@@ -185,6 +185,63 @@ export function PilotSessionTable({ evidence }: { evidence: StrategyEvidence }) 
                   <td><span className={`evidence-status evidence-status-${session.pairStatus}`}>{session.pairStatus}</span></td>
                   <td className={session.scoreRanked ? valueTone(session.scoreRanked.averageReturn) : "neutral"}>{session.scoreRanked ? percent(session.scoreRanked.averageReturn) : "—"}</td>
                   <td className={session.bucketed ? valueTone(session.bucketed.averageReturn) : "neutral"}>{session.bucketed ? percent(session.bucketed.averageReturn) : "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+export function UniverseBenchmarkPanel({ evidence }: { evidence: StrategyEvidence }) {
+  const benchmark = evidence.universeBenchmark;
+  const guardrail = guardrailDisplay(evidence.universeGuardrail);
+  const optionalPercent = (value: number | null) => (value === null ? "—" : percent(value));
+  const optionalTone = (value: number | null) => (value === null ? "neutral" : valueTone(value));
+  return (
+    <section className="panel universe-benchmark-panel" aria-labelledby="universe-benchmark-title">
+      <div className="lab-panel-heading">
+        <h3 id="universe-benchmark-title">Picks vs equal-weight universe</h3>
+        <span className={`evidence-status evidence-status-${benchmark.status}`}>{label(benchmark.status)}</span>
+      </div>
+      <p className="evidence-coverage universe-benchmark-definition">
+        Universe = equal-weight mean of every stock's stored return in the review-date snapshot, saved with each review. Excess = picks' average return minus the universe mean.
+      </p>
+      <dl className="lab-kpi-grid">
+        <div><dt>Picks, compounded (captured)</dt><dd className={optionalTone(benchmark.picksCompoundedReturn)}>{optionalPercent(benchmark.picksCompoundedReturn)}</dd></div>
+        <div><dt>Universe, compounded (captured)</dt><dd className={optionalTone(benchmark.universeCompoundedReturn)}>{optionalPercent(benchmark.universeCompoundedReturn)}</dd></div>
+        <div><dt>Mean excess / session</dt><dd className={optionalTone(benchmark.meanExcessReturn)}>{optionalPercent(benchmark.meanExcessReturn)}</dd></div>
+        <div><dt>Sessions beating universe</dt><dd>{beatingUniverseLabel(benchmark)}</dd></div>
+      </dl>
+      <div className={`universe-guardrail universe-guardrail-${guardrail.tone}`} role="status">
+        <div>
+          <strong>Rolling guardrail</strong>
+          <span className={`evidence-status evidence-status-guardrail-${guardrail.tone}`}>{guardrail.title}</span>
+        </div>
+        <p>{guardrail.detail}</p>
+      </div>
+      {benchmark.sessions.length > 0 && (
+        <div className="table-scroll universe-session-scroll" tabIndex={0} aria-label="Per-review picks versus universe">
+          <table className="evidence-table universe-session-table" aria-label="Picks versus equal-weight universe per review">
+            <thead><tr><th>Signal date</th><th>Review date</th><th>Picks</th><th>Universe mean</th><th>Universe median</th><th>Universe size</th><th>Excess</th></tr></thead>
+            <tbody>
+              {benchmark.sessions.map((session) => (
+                <tr key={session.reviewId}>
+                  <td>{displayDate(session.signalDate)}</td>
+                  <td>{displayDate(session.reviewDate)}</td>
+                  <td className={valueTone(session.picksReturn)}>{percent(session.picksReturn)}</td>
+                  {session.status === "captured" ? (
+                    <>
+                      <td className={optionalTone(session.universeMeanReturn)}>{optionalPercent(session.universeMeanReturn)}</td>
+                      <td className={optionalTone(session.universeMedianReturn)}>{optionalPercent(session.universeMedianReturn)}</td>
+                      <td>{session.universeSize ?? "—"}</td>
+                      <td className={optionalTone(session.excessReturn)}>{optionalPercent(session.excessReturn)}</td>
+                    </>
+                  ) : (
+                    <td colSpan={4} className="universe-not-captured">Not captured (review predates the benchmark)</td>
+                  )}
                 </tr>
               ))}
             </tbody>

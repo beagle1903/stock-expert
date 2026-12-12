@@ -5,6 +5,12 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date
 
+from stock_expert.benchmark import (
+    benchmark_session,
+    evaluate_universe_guardrail,
+    guardrail_text,
+    universe_benchmark,
+)
 from stock_expert.config import Settings
 from stock_expert.constants import MIN_DAILY_WIN_RETURN, STRATEGY_FAMILY_LLM, STRATEGY_FAMILY_QUANT
 from stock_expert.database import (
@@ -29,7 +35,9 @@ from stock_expert.database import (
     get_strategy_pilot_state_named,
     get_top_movers,
     get_weights_as_of,
+    connect,
     init_db,
+    review_benchmark_rows_conn,
     insert_llm_strategy_run,
     insert_weights,
     load_session_coverage_inputs,
@@ -1497,6 +1505,24 @@ def bucketed_strategy_comparison_output(
     return json.dumps(payload, indent=2)
 
 
+def universe_guardrail_output(settings: Settings) -> str:
+    """Read-only rolling excess-vs-universe guardrail for ``routine`` (#42).
+
+    Reads stored benchmarks only and never switches strategy."""
+    init_db(settings)
+    with connect(settings) as conn:
+        rows = review_benchmark_rows_conn(conn)
+        state = conn.execute(
+            "SELECT status FROM strategy_pilot_state WHERE pilot_name = ?",
+            (PILOT_NAME,),
+        ).fetchone()
+    guardrail = evaluate_universe_guardrail(
+        [benchmark_session(row) for row in rows],
+        str(state["status"]) if state is not None else None,
+    )
+    return guardrail_text(guardrail)
+
+
 def llm_shadow_pilot_output(
     settings: Settings,
     signal_date: date,
@@ -2040,6 +2066,8 @@ def review_output(
                 strategy_version=_review_strategy_version(recent_rows),
                 pilot_target_prices=target_prices,
                 missed_movers=missed_top_movers,
+                universe_benchmark=universe_benchmark(target_prices.values()),
+                review_snapshot_id=get_latest_snapshot_id(settings, review_date),
             )
             if not created:
                 existing_review = get_review_run(settings, signal_date, review_date)
