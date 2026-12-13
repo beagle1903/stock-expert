@@ -383,6 +383,7 @@ def init_db(settings: Settings) -> None:
         _ensure_strategy_family_columns(conn)
         _ensure_review_integrity(conn)
         _ensure_snapshot_provenance(conn)
+        _apply_versioned_migrations(conn)
 
 
 def _has_column(conn: sqlite3.Connection, table: str, column: str) -> bool:
@@ -558,6 +559,123 @@ def _ensure_review_integrity(conn: sqlite3.Connection) -> None:
         ON review_missed_mover_results(review_run_id, mover_order)
         """
     )
+
+
+# PRAGMA user_version: 1 = candidate_outcomes rebuilt with an owning review (#51).
+SCHEMA_VERSION = 1
+
+_CANDIDATE_OUTCOME_COLUMNS = (
+    "signal_date, review_date, ticker, candidate_rank, score, momentum, volume, technical, "
+    "fundamental, quality, setup_penalty, selected_score_ranked, selected_bucketed, "
+    "bucketed_bucket, return_pct, won"
+)
+
+
+def _apply_versioned_migrations(conn: sqlite3.Connection) -> None:
+    if int(conn.execute("PRAGMA user_version").fetchone()[0]) >= SCHEMA_VERSION:
+        return
+    # Earlier init_db steps may hold an implicit transaction; finish it so the rebuild
+    # runs in its own explicit transaction and rolls back as one unit.
+    conn.commit()
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        # Another process may have migrated while this one waited for the write lock.
+        if int(conn.execute("PRAGMA user_version").fetchone()[0]) >= SCHEMA_VERSION:
+            conn.execute("COMMIT")
+            return
+        _rebuild_candidate_outcome_owners(conn)
+        _check_candidate_outcome_foreign_keys(conn)
+        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        conn.execute("COMMIT")
+    except BaseException:
+        conn.execute("ROLLBACK")
+        raise
+
+
+def _candidate_outcomes_table_sql() -> str:
+    start = SCHEMA.index("CREATE TABLE IF NOT EXISTS candidate_outcomes (")
+    return SCHEMA[start : SCHEMA.index(");", start) + 2]
+
+
+def _rebuild_candidate_outcome_owners(conn: sqlite3.Connection) -> None:
+    """Rebuild candidate_outcomes so every row is owned by a review run (#51).
+
+    Owner = the review_runs row with the same (signal_date, review_date); that pair is
+    unique on review_runs, so the dates decide ownership even when a legacy
+    review_run_id is NULL, dangling (deleted duplicate run) or points elsewhere.
+    Rows with no matching review are moved, unchanged, to candidate_outcomes_orphans.
+    The (signal_date, review_date, ticker) primary key already rules out duplicates.
+    """
+    conn.execute("ALTER TABLE candidate_outcomes RENAME TO candidate_outcomes_legacy")
+    conn.execute("DROP INDEX IF EXISTS idx_candidate_outcomes_review_rank")
+    conn.execute(_candidate_outcomes_table_sql())
+    conn.execute(
+        """
+        CREATE INDEX IF NOT EXISTS idx_candidate_outcomes_review_rank
+        ON candidate_outcomes(review_date DESC, candidate_rank)
+        """
+    )
+    conn.execute(
+        f"""
+        INSERT INTO candidate_outcomes (review_run_id, {_CANDIDATE_OUTCOME_COLUMNS})
+        SELECT rr.id, {", ".join(f"co.{name.strip()}" for name in _CANDIDATE_OUTCOME_COLUMNS.split(","))}
+        FROM candidate_outcomes_legacy co
+        JOIN review_runs rr
+            ON rr.as_of_date = co.signal_date
+            AND rr.review_date = co.review_date
+        """
+    )
+    orphan_filter = """
+        FROM candidate_outcomes_legacy co
+        WHERE NOT EXISTS (
+            SELECT 1 FROM review_runs rr
+            WHERE rr.as_of_date = co.signal_date AND rr.review_date = co.review_date
+        )
+    """
+    if conn.execute(f"SELECT 1 {orphan_filter} LIMIT 1").fetchone():
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS candidate_outcomes_orphans (
+                signal_date TEXT NOT NULL,
+                review_date TEXT NOT NULL,
+                ticker TEXT NOT NULL,
+                candidate_rank INTEGER NOT NULL,
+                score REAL NOT NULL,
+                momentum REAL NOT NULL,
+                volume REAL NOT NULL,
+                technical REAL NOT NULL,
+                fundamental REAL NOT NULL,
+                quality REAL NOT NULL,
+                setup_penalty REAL NOT NULL,
+                selected_score_ranked INTEGER NOT NULL,
+                selected_bucketed INTEGER NOT NULL,
+                bucketed_bucket TEXT,
+                return_pct REAL NOT NULL,
+                won INTEGER NOT NULL,
+                legacy_review_run_id INTEGER,
+                quarantined_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (signal_date, review_date, ticker)
+            )
+            """
+        )
+        legacy_owner = "co.review_run_id" if _has_column(conn, "candidate_outcomes_legacy", "review_run_id") else "NULL"
+        conn.execute(
+            f"""
+            INSERT INTO candidate_outcomes_orphans ({_CANDIDATE_OUTCOME_COLUMNS}, legacy_review_run_id)
+            SELECT {", ".join(f"co.{name.strip()}" for name in _CANDIDATE_OUTCOME_COLUMNS.split(","))},
+                {legacy_owner}
+            {orphan_filter}
+            """
+        )
+    conn.execute("DROP TABLE candidate_outcomes_legacy")
+
+
+def _check_candidate_outcome_foreign_keys(conn: sqlite3.Connection) -> None:
+    violations = conn.execute("PRAGMA foreign_key_check(candidate_outcomes)").fetchall()
+    if violations:
+        raise sqlite3.IntegrityError(
+            f"candidate_outcomes has {len(violations)} rows without a review_runs owner"
+        )
 
 
 def _ensure_snapshot_provenance(conn: sqlite3.Connection) -> None:
