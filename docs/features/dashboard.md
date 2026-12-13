@@ -49,8 +49,8 @@ npm run build
 `npm run dev` starts both Vite and the local routine API. The API defaults to
 loopback port `18765`; set `STOCK_EXPERT_API_PORT` to use another available
 port. The launcher and Vite proxy resolve this setting together. Set
-`STOCK_EXPERT_PYTHON` when the desired Python executable is not on `PATH`;
-Windows development also recognizes `D:\miniconda3\python.exe`.
+`STOCK_EXPERT_PYTHON` to pick a specific interpreter; otherwise the launcher uses
+`python` on `PATH` (`python3` outside Windows).
 
 The Claude Code `/console` skill starts or reuses that same development pair,
 verifies the UI on `http://127.0.0.1:5173/` and API health on port `18765` by

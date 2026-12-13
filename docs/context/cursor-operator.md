@@ -67,7 +67,7 @@ the merge-vs-operator checks below has been seen once.
 The automated merge check is only:
 
 ```powershell
-D:\miniconda3\python.exe -m unittest tests.test_docs_stop_hook -v
+python.exe -m unittest tests.test_docs_stop_hook -v
 ```
 
 That already covers validator gating and adapter mapping. (Since GitHub issue
@@ -78,7 +78,7 @@ run `routine`, `/run`, or a data refresh to merge this overlay.
 Remaining Cursor UI checks are one-time operator setup, not CI:
 
 1. Open **Settings > Hooks** and trust the project `stop` command
-   (`D:\miniconda3\python.exe .cursor/hooks/validate_docs_update.py`).
+   (`python.exe .cursor/hooks/validate_docs_update.py`).
 2. After that, the next real code-only agent turn should get a
    `followup_message`. A docs update or `DOCS_NOT_NEEDED:` in
    `docs/tasks/current.md` or the last assistant transcript entry should

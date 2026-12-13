@@ -60,6 +60,7 @@ See `AGENTS.md`, the single source of agent instructions.
 - A local `.env` `STOCK_EXPERT_DB_PATH` wins over branch-based DB selection; unknown git state uses an isolated DB.
 - `snapshot_runs.imported_at` is UTC; local time is UTC+3.
 - `CliRoutineTests` uses the relative `data/test.db`: any new `routine` output that reads SQLite must be patched in its `setUp` (as `check_review_evidence`, `published_signal_window`, `llm_shadow_pilot_output`, `routine_session_coverage_warnings`, and `universe_guardrail_output` are) or the test creates that file in the repo.
+- No machine-specific interpreter or user-folder paths in tracked files; the launcher uses `STOCK_EXPERT_PYTHON`, else `python` on `PATH`. `tests/test_portable_paths.py` (#48)
 - Use workspace-local temp dirs (`.test_tmp/`, ignored) for tests; OS temp dirs are less reliable here.
 - The literal `DOCS_NOT_NEEDED` token anywhere in `docs/tasks/current.md` turns the docs gate off for every change and fails the hook tests. Describe the marker in words there; put a real marker in the final assistant message. `docs/context/docs-stop-hook.md`
 - The docs Stop hook gates `.claude/` and `scripts/` except `.claude/settings.local.json` and `.claude/launch.json`; review it under `/hooks` after changing a hook definition.

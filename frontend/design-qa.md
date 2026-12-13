@@ -16,7 +16,7 @@
 
 ## Comparison Target
 
-- Source visual truth: `C:\Users\burha\.codex\generated_images\019f6f60-7ae1-7501-b3d0-faa2dfd143ff\exec-943dd388-774f-47eb-9418-402034840676.png`
+- Source visual truth: a Codex-generated reference image kept outside the repository (not tracked)
 - Browser implementation: `output/playwright/evidence-console-desktop-v3.png`
 - Full and focused comparison: `output/playwright/design-comparison-v2.png`
 - Viewport: 1440 × 1024 desktop
