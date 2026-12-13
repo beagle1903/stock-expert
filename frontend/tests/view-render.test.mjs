@@ -123,3 +123,65 @@ test("Snapshots without a linked id shows no link notice", async () => {
   assert.doesNotMatch(html, /from the link/);
   assert.match(html, /No published snapshots are available yet/);
 });
+
+// Collects every element of a rendered tree whose type matches, so tests can
+// inspect the keys React would reconcile. Server rendering does not report
+// duplicate keys, so the keys are checked on the element tree directly.
+function findElements(node, type, found = []) {
+  if (Array.isArray(node)) {
+    node.forEach((child) => findElements(child, type, found));
+  } else if (node && typeof node === "object" && node.props) {
+    if (node.type === type) found.push(node);
+    findElements(node.props.children, type, found);
+  }
+  return found;
+}
+
+test("Snapshot mapping failures render every stored row, repeats included, with unique keys", async () => {
+  const { SnapshotDetailPanel } = await load("/src/components/SnapshotPanels.tsx");
+  const mappingFailures = ["Türkiye İş Bankası", "Albaraka Portföy GYO", "Türkiye İş Bankası", "Albaraka Portföy GYO"];
+  const props = {
+    detail: {
+      id: 187,
+      snapshotDate: "2026-12-10",
+      importedAt: "2026-12-10 18:00",
+      source: "daily_csv",
+      sourceDir: "data/live",
+      provenanceStatus: "captured",
+      publicationResult: "published",
+      rowsRead: 600,
+      distinctTickers: 598,
+      skippedUnmappedCount: 4,
+      skippedMalformedCount: 0,
+      tickerCoverage: 0.99,
+      unmappedTruncated: false,
+      mappingFailures,
+      decimalSeparator: ",",
+      priceBasis: "close",
+      sourceFiles: ["a.csv"],
+      comparison: { status: "unavailable", priorSnapshotId: null, coverageRegression: false, mappingFailureIncrease: false, deltas: null },
+    },
+    selectedId: 187,
+    loading: false,
+    error: null,
+  };
+
+  const errors = [];
+  const originalError = console.error;
+  console.error = (...args) => errors.push(args.join(" "));
+  let html;
+  try {
+    html = render(SnapshotDetailPanel, props);
+  } finally {
+    console.error = originalError;
+  }
+  assert.deepEqual(errors.filter((message) => /same key|unique "key"/.test(message)), []);
+
+  const list = html.match(/<ul class="snapshot-mapping-list">(.*?)<\/ul>/)[1];
+  assert.deepEqual([...list.matchAll(/<li>(.*?)<\/li>/g)].map((match) => match[1]), mappingFailures);
+
+  const items = findElements(SnapshotDetailPanel(props), "li");
+  const keys = items.map((item) => item.key);
+  assert.equal(items.length, mappingFailures.length);
+  assert.equal(new Set(keys).size, keys.length);
+});

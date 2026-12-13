@@ -198,7 +198,7 @@ export function SnapshotDetailPanel({
           <h3>Mapping failures</h3>
           {shown.mappingFailures && shown.mappingFailures.length > 0 ? (
             <ul className="snapshot-mapping-list">
-              {shown.mappingFailures.map((name) => <li key={name}>{name}</li>)}
+              {shown.mappingFailures.map((name, index) => <li key={`${index}-${name}`}>{name}</li>)}
             </ul>
           ) : (
             <p className="evidence-empty-inline">No unmapped company names were stored for this snapshot.</p>
