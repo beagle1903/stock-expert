@@ -33,7 +33,7 @@ npm test         # node --test tests/*.test.mjs
 npm run build
 ```
 
-Environment: `STOCK_EXPERT_DB_PATH` (also settable in `.env`) overrides the DB; `STOCK_EXPERT_API_PORT` changes the API port (launcher and Vite proxy read it together); `STOCK_EXPERT_PYTHON` picks the Python the launcher uses.
+Environment: `STOCK_EXPERT_DB_PATH` (also settable in `.env`) overrides the DB; `STOCK_EXPERT_API_PORT` changes the API port (launcher and Vite proxy read it together); `STOCK_EXPERT_PYTHON` picks the Python the launcher uses (default: `python` on `PATH`, `python3` outside Windows). Tracked files use `python` on `PATH`, `sys.executable`, or repo-relative paths, never a machine-specific interpreter or user folder; `tests/test_portable_paths.py` enforces this outside `docs/superpowers/` and `docs/scratch/` (#48).
 
 ## Architecture
 

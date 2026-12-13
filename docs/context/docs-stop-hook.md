@@ -40,13 +40,13 @@ The hook fires at the end of every turn, not only when a task is finished, so a 
 Check one changed file without a hook payload:
 
 ```powershell
-D:\miniconda3\python.exe scripts\validate_docs_update.py --changed-file stock_expert\services.py
+python.exe scripts\validate_docs_update.py --changed-file stock_expert\services.py
 ```
 
 Run hook tests with:
 
 ```powershell
-D:\miniconda3\python.exe -m unittest tests.test_docs_stop_hook -v
+python.exe -m unittest tests.test_docs_stop_hook -v
 ```
 
 ## Behavior

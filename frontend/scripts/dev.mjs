@@ -18,11 +18,10 @@ const execFileAsync = promisify(execFile);
 const frontendRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repositoryRoot = resolve(frontendRoot, "..");
 const viteEntry = join(frontendRoot, "node_modules", "vite", "bin", "vite.js");
-const windowsPython = "D:\\miniconda3\\python.exe";
 
 function configuredPython(environment = process.env) {
   return environment.STOCK_EXPERT_PYTHON?.trim()
-    || (process.platform === "win32" && existsSync(windowsPython) ? windowsPython : process.platform === "win32" ? "python" : "python3");
+    || (process.platform === "win32" ? "python" : "python3");
 }
 
 function tcpListening(port, host = "127.0.0.1") {

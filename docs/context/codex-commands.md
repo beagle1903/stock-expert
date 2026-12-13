@@ -62,7 +62,7 @@ a conflict instead of killing its owner.
 The command is a shortcut for the normal persisted routine workflow:
 
 ```powershell
-D:\miniconda3\python.exe -m stock_expert routine
+python.exe -m stock_expert routine
 ```
 
 After running, it verifies SQLite persistence for the printed `snapshot_id`,

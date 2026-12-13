@@ -13,4 +13,4 @@ Shipped: [PR #23](https://github.com/beagle1903/stock-expert/pull/23) on 2026-09
 
 ## Verification
 
-`D:\miniconda3\python.exe -m unittest tests.test_services.EnrichmentSignalTests tests.test_services.ReviewOutputTests -v`
+`python.exe -m unittest tests.test_services.EnrichmentSignalTests tests.test_services.ReviewOutputTests -v`

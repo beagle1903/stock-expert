@@ -3,7 +3,7 @@
 ## Command
 
 ```powershell
-D:\miniconda3\python.exe -m stock_expert refresh-investing-csvs
+python.exe -m stock_expert refresh-investing-csvs
 ```
 
 Prefer the Claude desktop app's built-in browser pane (the `/bist` and `/refresh-data` skills) for operator-visible refreshes. Open `https://tr.investing.com/equities/turkey`, confirm the Turkish Fiyat/Performans/Teknik/Temel labels, select `Türkiye tüm hisse senetleri`, then expand the equity-table footer control whose visible text is exactly `Daha Fazla` (the cursor-pointer row under the table) until that control disappears. Do not click navigation items that merely contain the words Daha Fazla. Switching tabs preserves the expanded row set, so do not repeat the clicks unless the footer control reappears.

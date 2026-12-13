@@ -3,7 +3,7 @@
 ## Scope and verification
 
 - Reviewed all production modules, all 93 unit tests, and changes from `48dd62a..HEAD`.
-- `D:\miniconda3\python.exe -m unittest discover -s tests -v`: **93/93 passed**.
+- `python.exe -m unittest discover -s tests -v`: **93/93 passed**.
 - Independent `trace` run: **2,251/2,390 executable production lines = 94.18% weighted coverage**. Lowest modules: `database.py` 90.44%, `services.py` 92.84%. The documented >=90% line-coverage claim is currently credible.
 - P0 findings: **none**.
 
