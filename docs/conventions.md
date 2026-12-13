@@ -27,11 +27,14 @@ python.exe -m unittest tests.test_cli.CliTests.test_routine_reviews_before_persi
 Frontend (`frontend/`, Node 22 in CI):
 
 ```powershell
-npm install
+npm ci           # or npm install when changing dependencies
 npm run dev      # starts/reuses Vite (5173) + Python API (18765) via scripts/dev.mjs
 npm test         # node --test tests/*.test.mjs
+npm run typecheck  # tsc --noEmit -p tsconfig.json (strict; covers src/**/*.ts(x) and the .d.mts view-model declarations)
 npm run build
 ```
+
+`typescript`, `@types/react`, `@types/react-dom`, `vite` and `@vitejs/plugin-react` are dev dependencies; CI's `frontend-checks` job runs `npm run typecheck` before tests and build, so a type error fails the PR (#49).
 
 Environment: `STOCK_EXPERT_DB_PATH` (also settable in `.env`) overrides the DB; `STOCK_EXPERT_API_PORT` changes the API port (launcher and Vite proxy read it together); `STOCK_EXPERT_PYTHON` picks the Python the launcher uses (default: `python` on `PATH`, `python3` outside Windows). Tracked files use `python` on `PATH`, `sys.executable`, or repo-relative paths, never a machine-specific interpreter or user folder; `tests/test_portable_paths.py` enforces this outside `docs/superpowers/` and `docs/scratch/` (#48).
 
