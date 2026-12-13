@@ -22,6 +22,14 @@ Tests (unittest, no pytest):
 python.exe -m unittest discover -s tests -v              # full suite
 python.exe -m unittest tests.test_services -v            # one module
 python.exe -m unittest tests.test_cli.CliTests.test_routine_reviews_before_persisting_current_picks -v   # one test
+python.exe -m unittest tests.test_cli.CliRoutineEndToEndTests -v   # real routine, two sessions, temp DB
+```
+
+Coverage (dev/CI only; `python.exe -m pip install -r requirements-dev.txt` once). CI fails below `fail_under` (90%) for the `stock_expert` package (#52):
+
+```powershell
+python.exe -m coverage run -m unittest discover -s tests
+python.exe -m coverage report
 ```
 
 Frontend (`frontend/`, Node 22 in CI):
