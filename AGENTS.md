@@ -34,7 +34,7 @@ Then as needed: `docs/context/architecture.md`, `docs/context/decisions.md`, `do
 
 ## Tests and data
 
-- Full suite: `python -m unittest discover -s tests -v`; frontend: `npm test` and `npm run build` in `frontend/`.
+- Full suite: `python -m unittest discover -s tests -v`; frontend: `npm run typecheck`, `npm test` and `npm run build` in `frontend/`.
 - Never run `python -m stock_expert routine` to test a change: it writes the active database. Use the test suite and `--dry-run`.
 - "Routine" as an operator request means: run the full persisted `routine` (assume the live CSVs are current; do not ask), then verify SQLite persistence and `git status --short`.
 - `main` uses `data/stock_expert.db`; other branches use branch-specific databases unless `STOCK_EXPERT_DB_PATH` is set.
