@@ -45,6 +45,7 @@
 - Dark Evidence Console implemented under `frontend/`. Every evidence panel reads live loopback APIs; the orphaned mock fixture is removed.
 - Boot distinguishes loading, empty basket, and API error. Error copy is not the empty-basket message.
 - GitHub issue #54: `App.tsx` is split into `src/views/*` and `src/components/*` and only wires navigation, the URL, and data hooks; `?review=` and `?snapshot=` make the selected review or snapshot linkable. Render tests cover the boot error, loading, and empty-basket states.
+- GitHub issue #82: the Snapshots mapping-failures list keys rows by position plus name, so repeated stored names render without React duplicate-key warnings; a render test in `frontend/tests/view-render.test.mjs` covers it. Other console lists keyed by display text hold distinct values (fixed notice strings, one calendar warning per year, distinct dates). Why the importer stores repeats is not investigated.
 - Responsive browser and design QA are recorded in `frontend/design-qa.md`.
 - Python strategy and SQLite behavior are unchanged.
 - Data & Runs now has a loopback-only persisted routine launcher with holiday/missed-day routing, CSV readiness checks, confirmation, progress, and result IDs.
