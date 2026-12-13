@@ -12,11 +12,14 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.coverage.run]
-# Source code only. Listing source dirs also reports files no test imports, at 0%.
-source = ["stock_expert", "scripts", ".claude/skills/bist"]
+# The gate measures the runtime package (#52). Listing it also reports modules no
+# test imports, at 0%. `scripts/` and `.claude/skills/bist/` are left out: their
+# tests run them as subprocesses, which coverage.py does not trace, so they
+# always read 0% and would only dilute the package number (#70).
+source = ["stock_expert"]
 omit = ["tests/*", "*/.venv/*", "*/venv/*", "*/node_modules/*", ".claude/worktrees/*"]
 
 [tool.coverage.report]
-fail_under = 84
+fail_under = 90
 show_missing = true
 skip_covered = false

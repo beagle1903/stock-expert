@@ -84,7 +84,7 @@ python.exe -m coverage run -m unittest discover -s tests
 python.exe -m coverage report
 ```
 
-The threshold lives in `[tool.coverage.report] fail_under` in `pyproject.toml`, and CI enforces the same value. The frontend has no coverage gate.
+The threshold lives in `[tool.coverage.report] fail_under` in `pyproject.toml` (90% of the `stock_expert` package), and CI enforces the same value. The frontend has no coverage gate.
 
 ## Data
 

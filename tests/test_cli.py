@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import csv
 import io
 import json
+import os
 import shutil
+import sqlite3
 import unittest
 import uuid
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import closing, redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import ANY, patch
 
@@ -822,6 +825,247 @@ class CliReviewEvidenceGuardTests(unittest.TestCase):
         self.assertEqual(stdout.getvalue(), "")
         self.assertIn("routine: Refusing to persist review 2026-11-06 -> 2026-11-09", stderr.getvalue())
         self.assertEqual(self._row_counts(), before)
+
+
+
+class CliRoutineEndToEndTests(unittest.TestCase):
+    """The real `routine` over two consecutive sessions, against a temp database.
+
+    Nothing is mocked between the CLI and SQLite: CSV import, ranking, pilot
+    publication and the next session's review all run for real. Settings,
+    the database and the four CSVs live under `.test_tmp/` and are removed
+    afterwards, so `data/stock_expert.db` and the live root CSVs are never
+    read or written. The LLM shadow arm has no key and historical dates, and
+    the network entry points raise if anything reaches them anyway (#52).
+    """
+
+    DAY_ONE = "2026-06-09"
+    DAY_TWO = "2026-06-10"
+    TICKERS = ("AAAA", "BBBB", "CCCC", "DDDD", "EEEE", "FFFF", "GGGG", "HHHH", "IIII", "JJJJ", "KKKK", "LLLL")
+    # Review evidence of the day-one basket (weights is also seeded at the first
+    # run); a rerun must leave every row as it is.
+    REVIEW_TABLES = (
+        "review_runs",
+        "review_pick_results",
+        "review_missed_mover_results",
+        "review_universe_benchmarks",
+        "candidate_outcomes",
+        "strategy_pilot_sessions",
+        "weights",
+    )
+
+    def setUp(self) -> None:
+        self.base_dir = Path(__file__).resolve().parent.parent / ".test_tmp" / f"cli_e2e_{uuid.uuid4().hex}"
+        self.addCleanup(shutil.rmtree, self.base_dir, ignore_errors=True)
+        self.settings = Settings(
+            base_dir=self.base_dir,
+            data_dir=self.base_dir / "data",
+            db_path=self.base_dir / "data" / "e2e.db",
+            openrouter_api_key=None,
+        )
+        self.settings.data_dir.mkdir(parents=True)
+        self._write_session_csvs("day1", day_index=0)
+        self._write_session_csvs("day2", day_index=1)
+        # A later same-day refresh of day two with different prices.
+        self._write_session_csvs("day2b", day_index=2)
+        for patcher in (
+            # Belt and braces: if anything bypasses the patched settings, the
+            # environment still points at the temp database and carries no key.
+            patch.dict(os.environ, {"STOCK_EXPERT_DB_PATH": str(self.settings.db_path), "OPENROUTER_API_KEY": ""}),
+            patch("stock_expert.cli.get_settings", return_value=self.settings),
+            patch("stock_expert.services.run_rerank", side_effect=AssertionError("LLM rerank must not run")),
+            patch("urllib.request.urlopen", side_effect=AssertionError("no network in tests")),
+            patch("stock_expert.yahoo.urlopen", side_effect=AssertionError("no network in tests")),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _write_session_csvs(self, folder: str, day_index: int) -> None:
+        # Source symbols (Kod) in every table, so the import never needs a
+        # ticker map. Day two shifts prices so the review has real returns.
+        target = self.base_dir / folder
+        target.mkdir(parents=True)
+        tables: dict[str, tuple[list[str], list[list[str]]]] = {
+            "fiyat.csv": (["İsim", "Kod", "Son", "Yüksek", "Düşük", "Fark %", "Hac.", "Zaman"], []),
+            "performans.csv": (["İsim", "Kod", "Günlük", "Haftalık", "1 Aylık", "YTD", "1 Yıllık"], []),
+            "teknik.csv": (["İsim", "Kod", "Saatlik", "Günlük", "Haftalık", "Aylık"], []),
+            "temel.csv": (
+                ["İsim", "Kod", "Ortalama Hacim (3Ay)", "Piyasa değeri", "Gelir", "Fiyat / Kazanç Oranı", "Beta"],
+                [],
+            ),
+        }
+
+        def tr(value: float) -> str:
+            return f"{value:.2f}".replace(".", ",")
+
+        for index, ticker in enumerate(self.TICKERS):
+            name = f"Company {ticker}"
+            change = (index - 4) * 1.1 + (2.0 if day_index and index % 3 == 0 else 0.0)
+            last = self._last_price(ticker, day_index)
+            tables["fiyat.csv"][1].append(
+                [name, ticker, tr(last), tr(last * 1.03), tr(last * 0.97), f"{tr(change)}%", f"{20 + index},5M", "18:09:44"]
+            )
+            tables["performans.csv"][1].append([name, ticker, tr(change), tr(change * 1.5), tr(change * 3), "10,00", "20,00"])
+            tables["teknik.csv"][1].append([name, ticker, "Al", "Güçlü Al" if index % 2 else "Al", "Nötr", "Al"])
+            tables["temel.csv"][1].append([name, ticker, "15,5M", "12,02Mlr", "2,10B", "12,77", "0,90"])
+        for filename, (headers, rows) in tables.items():
+            with (target / filename).open("w", encoding="utf-8-sig", newline="") as handle:
+                writer = csv.writer(handle)
+                writer.writerow(headers)
+                writer.writerows(rows)
+
+    def _last_price(self, ticker: str, day_index: int) -> float:
+        return 50 + self.TICKERS.index(ticker) * 3 + day_index
+
+    def _run(self, *argv: str) -> tuple[int, str, str]:
+        with (
+            patch("sys.argv", ["stocks", *argv]),
+            redirect_stdout(io.StringIO()) as stdout,
+            redirect_stderr(io.StringIO()) as stderr,
+        ):
+            exit_code = cli.main()
+        return exit_code, stdout.getvalue(), stderr.getvalue()
+
+    def _routine(self, day: str, folder: str) -> tuple[int, str, str]:
+        return self._run("routine", "--date", day, "--data-dir", folder)
+
+    def _rows(self, sql: str, params: tuple = ()) -> list[tuple]:
+        with closing(sqlite3.connect(self.settings.db_path)) as conn:
+            return conn.execute(sql, params).fetchall()
+
+    def _pilot_evidence(self) -> tuple[list[tuple], list[tuple]]:
+        # updated_at is a write timestamp, not evidence; the rest must not move.
+        return (
+            self._rows("SELECT * FROM strategy_pilot_picks WHERE signal_snapshot_id = 1 ORDER BY strategy, ticker"),
+            self._rows(
+                "SELECT pilot_name, status, started_signal_date, completed_sessions, bucketed_session_wins, "
+                "score_compounded_return, bucketed_compounded_return, compounded_edge, momentum_weight, "
+                "volume_weight, decision_reason FROM strategy_pilot_state"
+            ),
+        )
+
+    def _dump(self) -> dict[str, list[tuple]]:
+        with closing(sqlite3.connect(self.settings.db_path)) as conn:
+            tables = [
+                row[0]
+                for row in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+                )
+            ]
+            return {table: sorted(conn.execute(f"SELECT * FROM {table}").fetchall(), key=repr) for table in tables}
+
+    def test_two_sessions_publish_review_and_rerun_without_rewriting_evidence(self) -> None:
+        # Day one: import, publish the operational basket and both pilot arms.
+        exit_code, stdout, stderr = self._routine(self.DAY_ONE, "day1")
+        self.assertEqual(exit_code, 0, stderr)
+        self.assertIn('"routine_date": "2026-06-09"', stdout)
+        self.assertIn('"target_trade_date": "2026-06-10"', stdout)
+        self.assertIn("no operational snapshot is stored for the previous trading session 2026-06-08", stderr)
+
+        self.assertEqual(
+            self._rows("SELECT id, snapshot_date, source_label, rows_read FROM snapshot_runs"),
+            [(1, self.DAY_ONE, "daily_csv", len(self.TICKERS))],
+        )
+        day_one_picks = self._rows("SELECT ticker, snapshot_id FROM picks WHERE date = ? ORDER BY ticker", (self.DAY_ONE,))
+        self.assertEqual(len(day_one_picks), 5)
+        self.assertEqual({snapshot_id for _, snapshot_id in day_one_picks}, {1})
+        self.assertEqual(
+            self._rows(
+                "SELECT strategy, COUNT(*), MIN(target_trade_date) FROM strategy_pilot_picks "
+                "WHERE signal_snapshot_id = 1 GROUP BY strategy ORDER BY strategy"
+            ),
+            [("bucketed", 5, self.DAY_TWO), ("score_ranked", 5, self.DAY_TWO)],
+        )
+        self.assertEqual(self._rows("SELECT status FROM signal_window_coverage"), [("contiguous",)])
+        self.assertEqual(self._rows("SELECT COUNT(*) FROM review_runs"), [(0,)])
+        self.assertEqual(self._rows("SELECT COUNT(*) FROM llm_strategy_runs"), [(0,)])
+        day_one_basket = self._rows("SELECT * FROM picks WHERE date = ? ORDER BY ticker", (self.DAY_ONE,))
+
+        # Day two: the prior basket is reviewed and persisted before the new
+        # basket is published. Record the review rows the moment picks run.
+        real_picks_output = cli.picks_output
+        reviews_seen_at_publication: list[list[tuple]] = []
+
+        def picks_after_review(*args, **kwargs):
+            reviews_seen_at_publication.append(self._rows("SELECT as_of_date, review_date FROM review_runs"))
+            self.assertEqual(self._rows("SELECT COUNT(*) FROM picks WHERE date = ?", (self.DAY_TWO,)), [(0,)])
+            return real_picks_output(*args, **kwargs)
+
+        with patch("stock_expert.cli.picks_output", side_effect=picks_after_review):
+            exit_code, stdout, stderr = self._routine(self.DAY_TWO, "day2")
+        self.assertEqual(exit_code, 0, stderr)
+        self.assertEqual(reviews_seen_at_publication, [[(self.DAY_ONE, self.DAY_TWO)]])
+
+        review = self._rows("SELECT id, as_of_date, review_date, signal_snapshot_id, pick_count FROM review_runs")
+        self.assertEqual(review, [(1, self.DAY_ONE, self.DAY_TWO, 1, 5)])
+        reviewed = self._rows("SELECT ticker, open_price, close_price FROM review_pick_results ORDER BY ticker")
+        self.assertEqual([ticker for ticker, _, _ in reviewed], [ticker for ticker, _ in day_one_picks])
+        # Point in time: each close is the day-two CSV price, never day one's.
+        for ticker, _, close_price in reviewed:
+            self.assertAlmostEqual(close_price, self._last_price(ticker, day_index=1))
+        pilot_outcomes = self._rows(
+            "SELECT ticker, review_date, close_price FROM strategy_pilot_picks WHERE signal_snapshot_id = 1"
+        )
+        self.assertEqual(len(pilot_outcomes), 10)
+        for ticker, review_date, close_price in pilot_outcomes:
+            self.assertEqual(review_date, self.DAY_TWO)
+            self.assertAlmostEqual(close_price, self._last_price(ticker, day_index=1))
+        self.assertEqual(self._rows("SELECT review_snapshot_id FROM review_universe_benchmarks"), [(2,)])
+        self.assertEqual(
+            self._rows(
+                "SELECT strategy, is_complete, evaluated_count FROM strategy_pilot_sessions "
+                "WHERE signal_snapshot_id = 1 ORDER BY strategy"
+            ),
+            [("bucketed", 1, 5), ("score_ranked", 1, 5)],
+        )
+        self.assertEqual(self._rows("SELECT COUNT(*) FROM review_universe_benchmarks"), [(1,)])
+        self.assertEqual(
+            self._rows("SELECT COUNT(*), MIN(snapshot_id) FROM picks WHERE date = ?", (self.DAY_TWO,)),
+            [(5, 2)],
+        )
+        # The reviewed basket itself is untouched.
+        self.assertEqual(self._rows("SELECT * FROM picks WHERE date = ? ORDER BY ticker", (self.DAY_ONE,)), day_one_basket)
+        self.assertEqual(self._rows("SELECT COUNT(*) FROM llm_strategy_runs"), [(0,)])
+
+        # A same-day rerun from refreshed CSVs with different prices records a
+        # new snapshot (imports are never overwritten) and republishes the
+        # unreviewed day-two basket, but leaves every review row, the pilot
+        # outcomes and the reviewed basket as they were.
+        before_rerun = self._dump()
+        pilot_rows_before = self._pilot_evidence()
+        exit_code, _, stderr = self._routine(self.DAY_TWO, "day2b")
+        self.assertEqual(exit_code, 0, stderr)
+        after_rerun = self._dump()
+        for table in self.REVIEW_TABLES:
+            with self.subTest(table=table):
+                self.assertEqual(after_rerun[table], before_rerun[table])
+        self.assertEqual(self._pilot_evidence(), pilot_rows_before)
+        for ticker, _, close_price in self._rows(
+            "SELECT ticker, open_price, close_price FROM review_pick_results"
+        ):
+            self.assertAlmostEqual(close_price, self._last_price(ticker, day_index=1))
+        # Picks are kept per snapshot: snapshot 2's basket stays as published
+        # and snapshot 3 gets its own.
+        self.assertEqual(
+            self._rows("SELECT snapshot_id, COUNT(*) FROM picks WHERE date = ? GROUP BY snapshot_id", (self.DAY_TWO,)),
+            [(2, 5), (3, 5)],
+        )
+        self.assertEqual(
+            [row for row in after_rerun["picks"] if row[0] == 2],
+            [row for row in before_rerun["picks"] if row[0] == 2],
+        )
+        self.assertEqual(self._rows("SELECT * FROM picks WHERE date = ? ORDER BY ticker", (self.DAY_ONE,)), day_one_basket)
+        self.assertEqual(
+            self._rows("SELECT id, snapshot_date FROM snapshot_runs ORDER BY id"),
+            [(1, self.DAY_ONE), (2, self.DAY_TWO), (3, self.DAY_TWO)],
+        )
+
+        # review --dry-run writes nothing at all.
+        before_dry_run = self._dump()
+        exit_code, stdout, stderr = self._run("review", "--date", self.DAY_TWO, "--dry-run")
+        self.assertEqual(exit_code, 0, stderr)
+        self.assertIn('"dry_run": true', stdout)
+        self.assertEqual(self._dump(), before_dry_run)
 
 
 if __name__ == "__main__":
