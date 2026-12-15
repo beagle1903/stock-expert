@@ -7,6 +7,7 @@ from datetime import date
 
 from stock_expert.config import get_settings
 from stock_expert.daily_csv import DailyCsvError, import_daily_csv_command, import_daily_csv_folder_command
+from stock_expert.database import init_db
 from stock_expert.investing_csv import InvestingCsvError, refresh_investing_csvs_command
 from stock_expert.services import (
     LlmShadowRun,
@@ -161,12 +162,24 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _uses_database(args: argparse.Namespace) -> bool:
+    if args.command == "refresh-investing-csvs":
+        return False
+    if args.command == "download-ohlcv":
+        return bool(args.import_db)
+    return True
+
+
 def main() -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     parser = build_parser()
     args = parser.parse_args()
     settings = get_settings()
+    if _uses_database(args):
+        # The only schema creation and migration point for a CLI process (#53);
+        # every getter and writer below assumes the schema is current.
+        init_db(settings)
 
     if args.command == "daily":
         as_of = date.fromisoformat(args.as_of)

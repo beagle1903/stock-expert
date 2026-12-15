@@ -41,6 +41,7 @@ class DailyCsvImportTests(unittest.TestCase):
             db_path=base_dir / "data" / "test.db",
         )
         self.settings.data_dir.mkdir(parents=True, exist_ok=True)
+        init_db(self.settings)
 
     def tearDown(self) -> None:
         shutil.rmtree(self.settings.base_dir, ignore_errors=True)
@@ -594,6 +595,8 @@ class DailyCsvImportTests(unittest.TestCase):
 
     def test_market_snapshot_table_migrates_new_columns(self) -> None:
         import sqlite3
+
+        self.settings.db_path.unlink()  # start from the legacy table, not the setUp schema
 
         with closing(sqlite3.connect(self.settings.db_path)) as conn:
             conn.execute(

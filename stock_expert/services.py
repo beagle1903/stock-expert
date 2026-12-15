@@ -36,7 +36,6 @@ from stock_expert.database import (
     get_top_movers,
     get_weights_as_of,
     connect,
-    init_db,
     review_benchmark_rows_conn,
     insert_llm_strategy_run,
     insert_weights,
@@ -303,7 +302,6 @@ def _pilot_applies_to_signal_date(
 
 
 def ensure_base_state(settings: Settings, as_of: date, dry_run: bool = False) -> None:
-    init_db(settings)
     latest = get_latest_weights(settings)
     if latest is None and not dry_run:
         insert_weights(settings, default_weights(as_of))
@@ -621,7 +619,6 @@ def rank_candidates(
     as_of: date,
     ranking_context: RankingContext | None = None,
 ) -> list[PickRow]:
-    init_db(settings)
     ranked, _, _ = _ranked_candidate_rows(settings, as_of, ranking_context)
     return ranked
 
@@ -1225,7 +1222,6 @@ def daily_summary(
     as_of: date,
     ranking_context: RankingContext | None = None,
 ) -> str:
-    init_db(settings)
     bars = get_prices_for_date(settings, as_of)
     snapshots = get_market_snapshots_for_date(settings, as_of)
     if not bars:
@@ -1509,7 +1505,6 @@ def universe_guardrail_output(settings: Settings) -> str:
     """Read-only rolling excess-vs-universe guardrail for ``routine`` (#42).
 
     Reads stored benchmarks only and never switches strategy."""
-    init_db(settings)
     with connect(settings) as conn:
         rows = review_benchmark_rows_conn(conn)
         state = conn.execute(

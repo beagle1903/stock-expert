@@ -14,7 +14,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 from stock_expert.config import Settings
-from stock_expert.database import init_db, persist_yahoo_prices
+from stock_expert.database import persist_yahoo_prices
 
 
 NS = {"x": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
@@ -261,7 +261,6 @@ def _publish_yahoo_results(
         preserved_existing_output = True
     imported_rows = 0
     if import_db and db_rows and not preserved_existing_output:
-        init_db(settings)
         persist_yahoo_prices(settings, db_rows, source_dir=_yahoo_source_dir(settings, output_file))
         imported_rows = len(db_rows)
     return preserved_existing_output, rows_written, imported_rows

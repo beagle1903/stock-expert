@@ -321,7 +321,6 @@ def load_session_coverage(settings: Settings, as_of: date, start: date | None = 
 
 
 def load_snapshot_history(settings: Settings) -> list[dict[str, Any]]:
-    init_db(settings)
     with connect(settings) as connection:
         rows = connection.execute(
             f"""
@@ -342,7 +341,6 @@ def load_snapshot_history(settings: Settings) -> list[dict[str, Any]]:
 
 
 def load_snapshot_detail(settings: Settings, snapshot_id: int) -> dict[str, Any] | None:
-    init_db(settings)
     with connect(settings) as connection:
         selected = connection.execute(
             f"""
@@ -385,13 +383,11 @@ def load_snapshot_detail(settings: Settings, snapshot_id: int) -> dict[str, Any]
 
 
 def load_review_by_id(settings: Settings, review_id: int) -> dict[str, Any] | None:
-    init_db(settings)
     with connect(settings) as connection:
         return _load_review_by_id_connection(connection, review_id)
 
 
 def load_latest_review(settings: Settings) -> dict[str, Any] | None:
-    init_db(settings)
     with connect(settings) as connection:
         review = connection.execute(
             """
@@ -407,7 +403,6 @@ def load_latest_review(settings: Settings) -> dict[str, Any] | None:
 
 
 def load_review_history(settings: Settings) -> list[dict[str, Any]]:
-    init_db(settings)
     with connect(settings) as connection:
         reviews = connection.execute(
             """
@@ -432,7 +427,6 @@ def load_review_history(settings: Settings) -> list[dict[str, Any]]:
 
 def load_strategy_playback(settings: Settings, review_id: int) -> dict[str, Any] | None:
     """Load one review-owned, point-in-time strategy playback without recomputation."""
-    init_db(settings)
     with connect(settings) as connection:
         review_row = connection.execute(
             """
@@ -867,7 +861,6 @@ def load_strategy_evidence(
 ) -> dict[str, Any]:
     if window is not None and window not in STRATEGY_EVIDENCE_WINDOWS:
         raise RoutineRequestError("window must be 5, 10, 20, or all.")
-    init_db(settings)
     with connect(settings) as connection:
         params: list[Any] = []
         where = ""
@@ -1106,7 +1099,6 @@ def load_strategy_evidence(
 
 
 def load_latest_picks(settings: Settings) -> dict[str, Any] | None:
-    init_db(settings)
     with connect(settings) as connection:
         snapshot = connection.execute(
             """
@@ -1372,7 +1364,6 @@ def execute_routine(
             raise RoutineRequestError(detail, HTTPStatus.INTERNAL_SERVER_ERROR)
 
         resolved_date = date.fromisoformat(resolved_signal_date)
-        init_db(settings)
         snapshot_id = get_latest_snapshot_id(settings, resolved_date)
         pick_count = 0
         if snapshot_id is not None:
@@ -1608,6 +1599,8 @@ class RoutineApiServer(ThreadingHTTPServer):
         settings: Settings,
         data_dir: str | Path,
     ) -> None:
+        # Schema creation and migrations run once here, never per request (#53).
+        init_db(settings)
         super().__init__(server_address, RoutineApiHandler)
         self.settings = settings
         self.data_dir = data_dir

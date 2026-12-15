@@ -8,9 +8,11 @@ import threading
 import unittest
 from datetime import date, datetime
 from pathlib import Path
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import urlopen
 
+from stock_expert import database
 from stock_expert.config import Settings
 from stock_expert.database import connect, create_snapshot_run, init_db, replace_picks_for_date
 from stock_expert.models import PickRow
@@ -50,6 +52,7 @@ class RoutineWebApiTests(unittest.TestCase):
             data_dir=self.data_dir,
             db_path=self.data_dir / "test.db",
         )
+        init_db(self.settings)
 
     def tearDown(self) -> None:
         self.temp_dir.cleanup()
@@ -875,6 +878,53 @@ class RoutineWebApiTests(unittest.TestCase):
         self.assertEqual(picks["dashboard"]["signalWindow"]["status"], "gap")
         self.assertEqual(picks["dashboard"]["signalWindow"]["missingSessions"], ["2026-11-16"])
         self.assertEqual(playback["playback"]["signal"]["signalWindow"], picks["dashboard"]["signalWindow"])
+
+    def test_server_initializes_once_and_read_endpoints_never_migrate(self) -> None:
+        # init_db runs when the server starts, never per request (#53).
+        paths = (
+            "/api/health",
+            "/api/picks/latest",
+            "/api/reviews/latest",
+            "/api/reviews/history",
+            "/api/reviews/1",
+            "/api/strategy-evidence?window=5",
+            "/api/strategy-playback/1",
+            "/api/snapshots/history",
+            "/api/snapshots/1",
+            "/api/coverage?date=2026-07-22",
+            "/api/llm-pilot",
+            "/api/llm-pilot/runs/1",
+            "/api/routine/preview",
+        )
+        with (
+            patch("stock_expert.web_api.init_db", wraps=init_db) as server_init,
+            patch(
+                "stock_expert.database._apply_versioned_migrations",
+                wraps=database._apply_versioned_migrations,
+            ) as migrations,
+        ):
+            server = RoutineApiServer(("127.0.0.1", 0), self.settings, self.data_dir)
+            server_init.assert_called_once_with(self.settings)
+            self.assertEqual(migrations.call_count, 1)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            statuses = {}
+            try:
+                port = int(server.server_port)
+                for path in paths:
+                    try:
+                        with urlopen(f"http://127.0.0.1:{port}{path}", timeout=5) as response:
+                            statuses[path] = response.status
+                    except HTTPError as exc:
+                        statuses[path] = exc.code
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=5)
+            self.assertEqual(server_init.call_count, 1)
+            self.assertEqual(migrations.call_count, 1)
+        self.assertEqual(statuses["/api/health"], 200)
+        self.assertNotIn(500, statuses.values(), statuses)
 
     def test_http_health_and_latest_picks_use_real_sqlite_fixture(self) -> None:
         init_db(self.settings)

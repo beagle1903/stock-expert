@@ -194,6 +194,7 @@ class LlmStrategySchemaTests(unittest.TestCase):
             )
 
     def test_pick_publication_writes_quant_family(self) -> None:
+        init_db(self.settings)
         replace_picks_for_date(
             self.settings,
             [
@@ -215,6 +216,7 @@ class LlmStrategySchemaTests(unittest.TestCase):
         self.assertEqual(rows, [("AAA", "quant")])
 
     def test_pilot_baskets_and_sessions_write_quant_family(self) -> None:
+        init_db(self.settings)
         ensure_strategy_pilot(
             self.settings,
             signal_date=date(2026, 4, 20),
@@ -260,6 +262,7 @@ class LlmStrategySchemaTests(unittest.TestCase):
         self.assertEqual(sessions, [("quant",)])
 
     def test_insert_once_returns_same_id_and_keeps_first_row(self) -> None:
+        init_db(self.settings)
         snapshot_id = create_snapshot_run(self.settings, date(2026, 4, 20), "daily_csv", "data")
         first_id = insert_llm_strategy_run(self.settings, self._record(snapshot_id))
         second_id = insert_llm_strategy_run(
@@ -294,6 +297,7 @@ class LlmStrategySchemaTests(unittest.TestCase):
         self.assertIsNone(get_llm_strategy_run(self.settings, snapshot_id, "other-model", "v1"))
 
     def test_error_run_stores_without_response(self) -> None:
+        init_db(self.settings)
         snapshot_id = create_snapshot_run(self.settings, date(2026, 4, 20), "daily_csv", "data")
         insert_llm_strategy_run(
             self.settings,
@@ -313,6 +317,7 @@ class LlmStrategySchemaTests(unittest.TestCase):
         self.assertIsNone(stored["parsed_picks"])
 
     def test_update_is_rejected_by_trigger(self) -> None:
+        init_db(self.settings)
         snapshot_id = create_snapshot_run(self.settings, date(2026, 4, 20), "daily_csv", "data")
         run_id = insert_llm_strategy_run(self.settings, self._record(snapshot_id))
 
@@ -325,6 +330,7 @@ class LlmStrategySchemaTests(unittest.TestCase):
         self.assertEqual(stored["status"], "ok")
 
     def test_invalid_status_and_shapes_are_rejected(self) -> None:
+        init_db(self.settings)
         snapshot_id = create_snapshot_run(self.settings, date(2026, 4, 20), "daily_csv", "data")
         with self.assertRaisesRegex(ValueError, "status"):
             insert_llm_strategy_run(self.settings, self._record(snapshot_id, status="maybe"))

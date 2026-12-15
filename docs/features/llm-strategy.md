@@ -253,8 +253,8 @@ comparison:
 Read-only loaders in `stock_expert/llm_pilot_api.py`, routed by
 `stock_expert/web_api.py`. They read `strategy_pilot_state`,
 `strategy_pilot_picks`, `strategy_pilot_sessions`, `llm_strategy_runs`, and
-`snapshot_runs` only: no ranking, no network, and no writes beyond the
-idempotent `init_db` every web loader runs.
+`snapshot_runs` only: no ranking, no network, no schema migration, and no
+writes. The API server runs `init_db` once at start (issue #53).
 
 ### `GET /api/llm-pilot?pilot=<name>`
 
