@@ -236,7 +236,6 @@ class YahooTests(unittest.TestCase):
                 side_effect=[self._history(), failure],
             ),
             patch("stock_expert.yahoo.time.sleep") as sleep,
-            patch("stock_expert.yahoo.init_db") as init_db,
             patch("stock_expert.yahoo.persist_yahoo_prices") as persist_yahoo_prices,
         ):
             payload = json.loads(
@@ -256,7 +255,6 @@ class YahooTests(unittest.TestCase):
         self.assertEqual(payload["rows_imported"], 2)
         self.assertEqual(payload["failures"][0]["ticker"], "FAIL")
         self.assertTrue((self.settings.data_dir / "download.csv").exists())
-        init_db.assert_called_once_with(self.settings)
         self.assertEqual(len(persist_yahoo_prices.call_args.args[1]), 2)
         sleep.assert_called_once_with(0.1)
 
@@ -265,7 +263,6 @@ class YahooTests(unittest.TestCase):
         output.write_text("trusted\n", encoding="utf-8")
         with (
             patch("stock_expert.yahoo.fetch_yahoo_ohlcv_with_retry", side_effect=URLError("offline")),
-            patch("stock_expert.yahoo.init_db") as init_db,
             patch("stock_expert.yahoo.persist_yahoo_prices") as persist_yahoo_prices,
         ):
             payload = json.loads(
@@ -283,7 +280,6 @@ class YahooTests(unittest.TestCase):
         self.assertEqual(payload["rows_written"], 0)
         self.assertTrue(payload["preserved_existing_output"])
         self.assertEqual(output.read_text(encoding="utf-8"), "trusted\n")
-        init_db.assert_not_called()
         persist_yahoo_prices.assert_not_called()
 
     def test_download_command_preserves_existing_csv_on_partial_failure(self) -> None:
@@ -296,7 +292,6 @@ class YahooTests(unittest.TestCase):
                 side_effect=[self._history(), failure],
             ),
             patch("stock_expert.yahoo.time.sleep"),
-            patch("stock_expert.yahoo.init_db") as init_db,
             patch("stock_expert.yahoo.persist_yahoo_prices") as persist_yahoo_prices,
         ):
             payload = json.loads(
@@ -315,7 +310,6 @@ class YahooTests(unittest.TestCase):
         self.assertTrue(payload["preserved_existing_output"])
         self.assertEqual(payload["rows_imported"], 0)
         self.assertEqual(output.read_text(encoding="utf-8"), "trusted\n")
-        init_db.assert_not_called()
         persist_yahoo_prices.assert_not_called()
 
     def test_download_command_rejects_live_csv_output_path(self) -> None:
@@ -333,7 +327,6 @@ class YahooTests(unittest.TestCase):
     def test_download_command_can_export_without_database_import(self) -> None:
         with (
             patch("stock_expert.yahoo.fetch_yahoo_ohlcv_with_retry", return_value=self._history()),
-            patch("stock_expert.yahoo.init_db") as init_db,
             patch("stock_expert.yahoo.persist_yahoo_prices") as persist_yahoo_prices,
         ):
             payload = json.loads(
@@ -349,7 +342,6 @@ class YahooTests(unittest.TestCase):
             )
 
         self.assertEqual(payload["rows_imported"], 0)
-        init_db.assert_not_called()
         persist_yahoo_prices.assert_not_called()
 
     def test_excel_import_filters_range_batches_and_reports_failures(self) -> None:
@@ -359,7 +351,6 @@ class YahooTests(unittest.TestCase):
             patch("stock_expert.yahoo.load_tickers_from_excel", return_value=["ADEL", "THYAO", "FAIL"]),
             patch("stock_expert.yahoo.fetch_yahoo_ohlcv_with_retry", side_effect=histories),
             patch("stock_expert.yahoo.time.sleep") as sleep,
-            patch("stock_expert.yahoo.init_db") as init_db,
             patch("stock_expert.yahoo.persist_yahoo_prices") as persist_yahoo_prices,
         ):
             payload = json.loads(
@@ -380,7 +371,6 @@ class YahooTests(unittest.TestCase):
         self.assertEqual(payload["rows_imported"], 2)
         self.assertEqual(payload["failure_count"], 1)
         self.assertEqual(payload["sample_failures"][0]["ticker"], "FAIL")
-        init_db.assert_called_once_with(self.settings)
         self.assertEqual(len(persist_yahoo_prices.call_args.args[1]), 2)
         self.assertEqual(sleep.call_count, 3)
 

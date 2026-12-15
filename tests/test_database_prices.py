@@ -47,7 +47,7 @@ class PricePersistenceTests(unittest.TestCase):
     def tearDown(self) -> None:
         shutil.rmtree(self.settings.base_dir, ignore_errors=True)
 
-    def test_legacy_price_rows_initialize_once_and_create_one_snapshot_per_date(self) -> None:
+    def test_legacy_price_rows_never_initialize_and_create_one_snapshot_per_date(self) -> None:
         rows = [
             (f"AAA{index}", date(2026, 4, 20), 10.0, 11.0, 1000.0)
             for index in range(3)
@@ -63,7 +63,7 @@ class PricePersistenceTests(unittest.TestCase):
             snapshot_count = conn.execute("SELECT COUNT(*) FROM snapshot_runs").fetchone()[0]
             stock_count = conn.execute("SELECT COUNT(*) FROM stocks").fetchone()[0]
 
-        self.assertEqual(initialize.call_count, 1)
+        self.assertEqual(initialize.call_count, 0)
         self.assertEqual(snapshot_count, 2)
         self.assertEqual(stock_count, 6)
 

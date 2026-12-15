@@ -26,6 +26,7 @@
 - Snapshot and review persistence are atomic and idempotent
 - Historical review evidence is point-in-time and immutable
 - CI line coverage (`coverage.py`, dev-only) of the `stock_expert` package stays at or above the `fail_under` threshold in `pyproject.toml` (90%; measured 92.7% on 2026-12-13, issue #52)
+- A full `routine` initializes the schema exactly once, and web API reads never initialize or migrate (#53)
 - `CliRoutineEndToEndTests` runs the real `routine` over two sessions against a temp database and generated CSVs: publication, review before the next basket, rerun idempotence of review evidence, and a write-free `review --dry-run` (#52)
 
 ## Bucketed-Default Pilot

@@ -3,9 +3,9 @@
 Loaders for ``GET /api/llm-pilot`` and ``GET /api/llm-pilot/runs/{id}``. They
 only read persisted ``strategy_pilot_state``, ``strategy_pilot_picks``,
 ``strategy_pilot_sessions``, ``llm_strategy_runs``, and ``snapshot_runs`` rows:
-no ranking, no network, and no writes beyond the idempotent ``init_db`` every
-web loader runs. The raw provider response and the request messages are never
-returned.
+no ranking, no network, no schema migration, and no writes (the API server runs
+``init_db`` once at start, issue #53). The raw provider response and the request
+messages are never returned.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ import json
 from typing import Any
 
 from stock_expert.config import Settings
-from stock_expert.database import OPERATIONAL_SNAPSHOT_SOURCES, connect, init_db
+from stock_expert.database import OPERATIONAL_SNAPSHOT_SOURCES, connect
 from stock_expert.llm_strategy import PROMPT_VERSION
 from stock_expert.pilot import (
     LLM_CONTROL_STRATEGY,
@@ -247,7 +247,6 @@ def load_llm_pilot(settings: Settings, pilot_name: str | None = None) -> dict[st
 
     Raises ``LlmPilotNotFound`` for an explicit unknown pilot name.
     """
-    init_db(settings)
     with connect(settings) as connection:
         state_rows = connection.execute(
             """
@@ -316,7 +315,6 @@ def load_llm_pilot(settings: Settings, pilot_name: str | None = None) -> dict[st
 
 def load_llm_run(settings: Settings, run_id: int) -> dict[str, Any] | None:
     """One stored LLM run with both pilot baskets; never the raw response or messages."""
-    init_db(settings)
     with connect(settings) as connection:
         run = connection.execute(
             """

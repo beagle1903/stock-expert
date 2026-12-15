@@ -328,6 +328,7 @@ class ReviewOutputTests(unittest.TestCase):
             db_path=base_dir / "data" / "test.db",
         )
         self.settings.data_dir.mkdir(parents=True, exist_ok=True)
+        init_db(self.settings)
 
     def tearDown(self) -> None:
         shutil.rmtree(self.settings.base_dir, ignore_errors=True)
@@ -1685,6 +1686,7 @@ class OutputAndOrderingTests(unittest.TestCase):
             db_path=base_dir / "data" / "test.db",
         )
         self.settings.data_dir.mkdir(parents=True, exist_ok=True)
+        init_db(self.settings)
 
     def tearDown(self) -> None:
         shutil.rmtree(self.settings.base_dir, ignore_errors=True)
@@ -2205,7 +2207,6 @@ class OutputAndOrderingTests(unittest.TestCase):
             PickRow(date=date(2026, 4, 21), ticker="BBB", score=0.9, momentum=0.7, volume=0.7, risk="medium", technical=0.03, quality=0.01, fundamental=0.0),
         ]
         with (
-            patch("stock_expert.services.init_db"),
             patch("stock_expert.services.get_prices_for_date", return_value=bars),
             patch("stock_expert.services.get_market_snapshots_for_date", return_value=snapshots),
             patch("stock_expert.services.generate_picks", return_value=picks),

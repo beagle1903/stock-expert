@@ -12,7 +12,7 @@ from contextlib import closing, redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import ANY, patch
 
-from stock_expert import cli, services
+from stock_expert import cli, database, services
 from stock_expert.config import Settings
 from stock_expert.daily_csv import DailyCsvError
 from stock_expert.database import (
@@ -31,7 +31,12 @@ from stock_expert.services import ReviewEvidenceConflict
 class CliRoutineTests(unittest.TestCase):
     def setUp(self) -> None:
         self.settings = Settings(base_dir=".", data_dir="data", db_path="data/test.db")
-        # These routing tests mock every service; keep the evidence guard off
+        # These routing tests mock every service, so the CLI's one-time schema
+        # initialization (#53) must not create the relative test database either.
+        initialize = patch("stock_expert.cli.init_db")
+        self.init_db = initialize.start()
+        self.addCleanup(initialize.stop)
+        # Keep the evidence guard off
         # the relative test database path. The guard has its own tests below.
         evidence_check = patch("stock_expert.cli.check_review_evidence")
         self.check_review_evidence = evidence_check.start()
@@ -52,6 +57,19 @@ class CliRoutineTests(unittest.TestCase):
         guardrail_report = patch("stock_expert.cli.universe_guardrail_output", return_value="universe guardrail")
         self.universe_guardrail_output = guardrail_report.start()
         self.addCleanup(guardrail_report.stop)
+
+    def test_only_database_commands_initialize_the_schema(self) -> None:
+        parser = cli.build_parser()
+        cases = {
+            ("routine", "--date", "2026-04-21"): True,
+            ("picks", "--date", "2026-04-21", "--dry-run"): True,
+            ("refresh-investing-csvs",): False,
+            ("download-ohlcv", "--tickers", "ADEL"): False,
+            ("download-ohlcv", "--tickers", "ADEL", "--import-db"): True,
+        }
+        for argv, expected in cases.items():
+            with self.subTest(argv=argv):
+                self.assertIs(cli._uses_database(parser.parse_args(list(argv))), expected)
 
     def test_parser_rejects_midday_routine(self) -> None:
         parser = cli.build_parser()
@@ -953,6 +971,26 @@ class CliRoutineEndToEndTests(unittest.TestCase):
                 )
             ]
             return {table: sorted(conn.execute(f"SELECT * FROM {table}").fetchall(), key=repr) for table in tables}
+
+    def test_each_routine_initializes_the_schema_exactly_once(self) -> None:
+        # init_db runs once per process at the CLI entry point, never inside a
+        # getter or writer (#53). _apply_versioned_migrations is only reached
+        # through init_db, so it counts real initializations whatever name a
+        # module imported init_db under.
+        for day, folder in ((self.DAY_ONE, "day1"), (self.DAY_TWO, "day2")):
+            with self.subTest(day=day):
+                with (
+                    patch("stock_expert.cli.init_db", wraps=database.init_db) as cli_init,
+                    patch(
+                        "stock_expert.database._apply_versioned_migrations",
+                        wraps=database._apply_versioned_migrations,
+                    ) as migrations,
+                ):
+                    exit_code, _, stderr = self._routine(day, folder)
+                self.assertEqual(exit_code, 0, stderr)
+                cli_init.assert_called_once_with(self.settings)
+                self.assertEqual(migrations.call_count, 1)
+        self.assertEqual(self._rows("SELECT COUNT(*) FROM review_runs"), [(1,)])
 
     def test_two_sessions_publish_review_and_rerun_without_rewriting_evidence(self) -> None:
         # Day one: import, publish the operational basket and both pilot arms.

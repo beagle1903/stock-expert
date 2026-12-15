@@ -711,7 +711,6 @@ def _ensure_snapshot_provenance(conn: sqlite3.Connection) -> None:
 
 
 def create_snapshot_run(settings: Settings, snapshot_date: date, source_label: str, source_dir: str) -> int:
-    init_db(settings)
     with connect(settings) as conn:
         cursor = conn.execute(
             """
@@ -732,7 +731,6 @@ def persist_daily_snapshot(
     price_rows: Iterable[tuple[str, date, float, float, float]],
     quality: SnapshotQuality | None = None,
 ) -> int:
-    init_db(settings)
     with connect(settings) as conn:
         cursor = conn.execute(
             """
@@ -790,7 +788,6 @@ def persist_daily_snapshot(
 
 
 def get_latest_snapshot_id(settings: Settings, target_date: date) -> int | None:
-    init_db(settings)
     with connect(settings) as conn:
         row = conn.execute(
             f"""
@@ -829,7 +826,6 @@ def _latest_snapshot_ids_between(conn: sqlite3.Connection, start_date: date, end
 
 def upsert_prices(settings: Settings, rows: Iterable[tuple]) -> None:
     raw_rows = list(rows)
-    init_db(settings)
     with connect(settings) as conn:
         legacy_dates = sorted({row[1] for row in raw_rows if len(row) == 5})
         snapshot_ids: dict[date, int] = {}
@@ -877,7 +873,6 @@ def persist_yahoo_prices(
     raw_rows = list(rows)
     if not raw_rows:
         return {}
-    init_db(settings)
     snapshot_ids: dict[date, int] = {}
     normalized: list[tuple[int, str, str, float, float, float]] = []
     with connect(settings) as conn:
@@ -937,7 +932,6 @@ def replace_picks_for_date(
     _check_signal_window_date(signal_window, target_date)
     if llm_shadow is not None and target_trade_date is None:
         raise ValueError("an llm shadow publication needs the target trade date")
-    init_db(settings)
     snapshot_id = snapshot_id or get_latest_snapshot_id(settings, target_date) or create_snapshot_run(settings, target_date, LEGACY_SOURCE, "unknown")
     with connect(settings) as conn:
         _replace_picks_for_snapshot_conn(conn, rows, snapshot_id)
@@ -1020,7 +1014,6 @@ def _replace_signal_window_coverage_conn(
 
 def get_signal_window_coverage(settings: Settings, snapshot_id: int) -> dict[str, object] | None:
     """The signal-window coverage stored with a basket publication, never recomputed."""
-    init_db(settings)
     with connect(settings) as conn:
         row = conn.execute(
             """
@@ -1094,7 +1087,6 @@ def replace_picks_and_strategy_pilot_baskets(
     _check_signal_window_date(signal_window, signal_date)
     pick_rows = list(rows)
     pilot_rows = list(basket_rows)
-    init_db(settings)
     with connect(settings) as conn:
         _replace_strategy_pilot_baskets_conn(
             conn,
@@ -1291,7 +1283,6 @@ def get_latest_weights(settings: Settings) -> Weights | None:
 
 
 def get_weights_as_of(settings: Settings, target_date: date) -> Weights | None:
-    init_db(settings)
     with connect(settings) as conn:
         row = conn.execute(
             """
@@ -1358,7 +1349,6 @@ def get_candidate_outcomes(
     limit_sessions: int = 20,
     before_review_date: date | None = None,
 ) -> list[sqlite3.Row]:
-    init_db(settings)
     where = ""
     params: list[object] = []
     if before_review_date is not None:
@@ -1394,7 +1384,6 @@ def get_candidate_outcomes(
 
 
 def get_review_run(settings: Settings, as_of: date, review_date: date) -> sqlite3.Row | None:
-    init_db(settings)
     with connect(settings) as conn:
         return conn.execute(
             """
@@ -1420,7 +1409,6 @@ def get_conflicting_review_runs(
     contradict stored evidence. The exact key is the idempotent rerun and is
     not returned.
     """
-    init_db(settings)
     with connect(settings) as conn:
         return list(
             conn.execute(
@@ -1446,7 +1434,6 @@ def ensure_strategy_pilot(
     signal_date: date,
     weights: Weights,
 ) -> sqlite3.Row:
-    init_db(settings)
     with connect(settings) as conn:
         conn.execute(
             """
@@ -1470,7 +1457,6 @@ def ensure_strategy_pilot(
 
 
 def get_strategy_pilot_state(settings: Settings) -> sqlite3.Row | None:
-    init_db(settings)
     with connect(settings) as conn:
         return conn.execute(
             "SELECT * FROM strategy_pilot_state WHERE pilot_name = ?",
@@ -1486,7 +1472,6 @@ def replace_strategy_pilot_baskets(
     basket_rows: Iterable[dict[str, object]],
 ) -> None:
     rows = list(basket_rows)
-    init_db(settings)
     with connect(settings) as conn:
         _replace_strategy_pilot_baskets_conn(
             conn,
@@ -1559,7 +1544,6 @@ def get_strategy_pilot_baskets(
     snapshot_id: int,
     pilot_name: str = PILOT_NAME,
 ) -> list[sqlite3.Row]:
-    init_db(settings)
     with connect(settings) as conn:
         return list(
             conn.execute(
@@ -1575,7 +1559,6 @@ def get_strategy_pilot_baskets(
 
 
 def get_strategy_pilot_state_named(settings: Settings, pilot_name: str) -> sqlite3.Row | None:
-    init_db(settings)
     with connect(settings) as conn:
         return conn.execute(
             "SELECT * FROM strategy_pilot_state WHERE pilot_name = ?",
@@ -1589,7 +1572,6 @@ def get_strategy_pilot_sessions(
     since_signal_date: date | None = None,
     signal_snapshot_id: int | None = None,
 ) -> list[sqlite3.Row]:
-    init_db(settings)
     where = "WHERE pilot_name = ?"
     params: list[object] = [pilot_name]
     if since_signal_date is not None:
@@ -1617,7 +1599,6 @@ def get_recent_review_runs(
     limit: int = 20,
     before_review_date: date | None = None,
 ) -> list[sqlite3.Row]:
-    init_db(settings)
     with connect(settings) as conn:
         where = "WHERE pick_count > 0"
         params: list[object] = []
@@ -1655,7 +1636,6 @@ def persist_review_bundle(
     universe_benchmark: UniverseBenchmark | None = None,
     review_snapshot_id: int | None = None,
 ) -> tuple[int, bool]:
-    init_db(settings)
     pick_rows = list(picks)
     outcome_rows = list(candidate_outcomes)
     missed_mover_rows = None if missed_movers is None else list(missed_movers)
@@ -1873,7 +1853,6 @@ def persist_strategy_pilot_review(
     review_date: date,
     target_prices: dict[str, object],
 ) -> bool:
-    init_db(settings)
     with connect(settings) as conn:
         return _insert_strategy_pilot_results_conn(
             conn,
@@ -2400,7 +2379,6 @@ def load_session_coverage_inputs(settings: Settings, start: date | None, end: da
     Only reviews recorded on or before ``end`` count, so a historical report
     never sees a review made after its as-of date.
     """
-    init_db(settings)
     where = f"snapshot_date <= ? AND {_OPERATIONAL_SNAPSHOT_SQL}"
     params: list[object] = [end.isoformat()]
     if start is not None:
@@ -2533,7 +2511,6 @@ def _validate_llm_strategy_run(record: LlmStrategyRunRecord) -> None:
 
 def insert_llm_strategy_run(settings: Settings, record: LlmStrategyRunRecord) -> int:
     """Persist one LLM strategy call once; a repeat returns the existing id unchanged."""
-    init_db(settings)
     with connect(settings) as conn:
         return _insert_llm_strategy_run_conn(conn, record)
 
@@ -2622,7 +2599,6 @@ def get_llm_strategy_run(
     model_id: str,
     prompt_version: str,
 ) -> dict[str, object] | None:
-    init_db(settings)
     with connect(settings) as conn:
         row = conn.execute(
             f"""
@@ -2648,7 +2624,6 @@ def find_llm_strategy_run_for_prompt(
     Only model answers (``ok``/``invalid`` by default) qualify: an ``error``
     run never answered, so a later snapshot may call again.
     """
-    init_db(settings)
     placeholders = ", ".join("?" for _ in statuses)
     with connect(settings) as conn:
         row = conn.execute(
@@ -2666,7 +2641,6 @@ def find_llm_strategy_run_for_prompt(
 
 
 def list_llm_strategy_runs_for_date(settings: Settings, signal_date: date) -> list[dict[str, object]]:
-    init_db(settings)
     with connect(settings) as conn:
         rows = list(
             conn.execute(
