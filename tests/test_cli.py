@@ -36,8 +36,7 @@ class CliRoutineTests(unittest.TestCase):
         initialize = patch("stock_expert.cli.init_db")
         self.init_db = initialize.start()
         self.addCleanup(initialize.stop)
-        # Keep the evidence guard off
-        # the relative test database path. The guard has its own tests below.
+        # Keep the evidence guard off the relative test database path. The guard has its own tests below.
         evidence_check = patch("stock_expert.cli.check_review_evidence")
         self.check_review_evidence = evidence_check.start()
         self.addCleanup(evidence_check.stop)
