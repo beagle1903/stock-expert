@@ -4,6 +4,8 @@ import csv
 import json
 import math
 import re
+from collections import Counter
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
@@ -90,10 +92,6 @@ MIN_LIVE_SOURCE_ROWS = 500
 MIN_LIVE_TICKER_COVERAGE = 0.75
 
 
-class DailyCsvError(RuntimeError):
-    """Raised when a daily CSV bundle is unsafe to persist."""
-
-
 def _company_alias_keys(value: str) -> set[str]:
     exact = _normalize_key(value)
     aliases = {exact} if exact else set()
@@ -122,6 +120,157 @@ def _is_non_equity_key(key: str) -> bool:
         "FONUY",
     )
     return any(marker in key for marker in non_equity_markers)
+
+
+class DailyCsvError(RuntimeError):
+    """Raised when a daily CSV bundle is unsafe to persist."""
+
+
+MARKET_DATE_OVERRIDE_FLAG = "--allow-market-date-mismatch"
+ZAMAN_DATE_RE = re.compile(r"^(\d{1,2})[./](\d{1,2})$")
+ZAMAN_TIME_RE = re.compile(r"^\d{1,2}:\d{2}(?::\d{2})?$")
+
+
+@dataclass(frozen=True)
+class MarketDateCheck:
+    """What fiyat.csv's Zaman column says about the bundle's market date."""
+
+    signal_date: date
+    market_date: date | None
+    row_count: int
+    modal_row_count: int
+    dated_row_count: int
+    zaman_missing_count: int
+    stale_rows: frozenset[int]
+
+    @property
+    def stale_count(self) -> int:
+        return len(self.stale_rows)
+
+    @property
+    def status(self) -> str:
+        if self.market_date is None:
+            return "unavailable"
+        return "match" if self.market_date == self.signal_date else "mismatch"
+
+
+def _zaman_day_month(value: str) -> tuple[int, int] | None:
+    match = ZAMAN_DATE_RE.fullmatch(value)
+    if not match:
+        return None
+    day, month = int(match.group(1)), int(match.group(2))
+    if not 1 <= month <= 12 or not 1 <= day <= 31:
+        return None
+    return day, month
+
+
+def _nearest_year_date(day: int, month: int, reference: date) -> date | None:
+    """Zaman has no year: pick the year that puts DD/MM closest to the reference date."""
+    candidates: list[date] = []
+    for year in (reference.year - 1, reference.year, reference.year + 1):
+        try:
+            candidates.append(date(year, month, day))
+        except ValueError:
+            continue
+    return min(candidates, key=lambda candidate: abs((candidate - reference).days)) if candidates else None
+
+
+def _on_or_before_date(day: int, month: int, anchor: date) -> date | None:
+    """A row cannot have traded after the market date, so DD/MM later than it is last year."""
+    for year in range(anchor.year, anchor.year - 5, -1):
+        try:
+            candidate = date(year, month, day)
+        except ValueError:
+            continue
+        if candidate <= anchor:
+            return candidate
+    return None
+
+
+def _is_skipped_name(company_name: str) -> bool:
+    key = _normalize_key(company_name)
+    return not company_name or (_is_non_equity_key(key) and key not in ALLOWED_NON_EQUITY_SOURCE_KEYS)
+
+
+def inspect_market_date(fiyat: list[dict[str, str]], signal_date: date) -> MarketDateCheck:
+    """Derive the modal market date from fiyat.csv's Zaman column and find stale rows.
+
+    After the close Zaman is DD/MM; during the session it is a time of day, which is
+    read as the requested signal date. Blank or unreadable values count as missing
+    and never make a row stale. Stale rows (dated before the modal date) are counted
+    only among equity rows the import would otherwise consider.
+    """
+    parsed: list[tuple[int, int] | str | None] = []
+    votes: Counter[date] = Counter()
+    missing = 0
+    for row in fiyat:
+        raw = (row.get("ZAMAN") or "").strip()
+        if ZAMAN_TIME_RE.fullmatch(raw):
+            parsed.append("time")
+            votes[signal_date] += 1
+            continue
+        day_month = _zaman_day_month(raw)
+        resolved = _nearest_year_date(*day_month, signal_date) if day_month else None
+        if day_month is None or resolved is None:
+            parsed.append(None)
+            missing += 1
+            continue
+        parsed.append(day_month)
+        votes[resolved] += 1
+
+    if not votes:
+        return MarketDateCheck(signal_date, None, len(fiyat), 0, 0, missing, frozenset())
+    # Ties go to the most recent date.
+    market_date, modal_count = max(votes.items(), key=lambda item: (item[1], item[0]))
+    stale: set[int] = set()
+    for index, (row, value) in enumerate(zip(fiyat, parsed)):
+        if not isinstance(value, tuple) or _is_skipped_name((row.get("ISIM") or "").strip()):
+            continue
+        row_date = _on_or_before_date(*value, market_date)
+        if row_date is not None and row_date < market_date:
+            stale.add(index)
+    return MarketDateCheck(
+        signal_date=signal_date,
+        market_date=market_date,
+        row_count=len(fiyat),
+        modal_row_count=modal_count,
+        dated_row_count=sum(votes.values()),
+        zaman_missing_count=missing,
+        stale_rows=frozenset(stale),
+    )
+
+
+def inspect_market_date_file(path: Path, signal_date: date) -> MarketDateCheck:
+    """Read-only Zaman check of one fiyat.csv, for the routine preview."""
+    return inspect_market_date(_read_csv(path), signal_date)
+
+
+def market_date_problem(check: MarketDateCheck) -> str | None:
+    """Why the bundle cannot be stored under its signal date, or None when it can."""
+    if check.market_date is None:
+        if check.row_count >= MIN_LIVE_SOURCE_ROWS:
+            return (
+                "fiyat.csv has no readable Zaman values, so the market date of the bundle cannot be "
+                f"checked against the signal date {check.signal_date.isoformat()}."
+            )
+        return None
+    if check.market_date != check.signal_date:
+        return (
+            f"fiyat.csv Zaman values put the market date at {check.market_date.isoformat()} "
+            f"({check.modal_row_count}/{check.dated_row_count} dated rows), but the signal date is "
+            f"{check.signal_date.isoformat()}."
+        )
+    return None
+
+
+def validate_market_date(check: MarketDateCheck, *, allow_mismatch: bool = False) -> None:
+    """Refuse a bundle whose Zaman market date is not the signal date it would be stored under."""
+    problem = market_date_problem(check)
+    if problem and not allow_mismatch:
+        raise DailyCsvError(
+            f"{problem} Refresh the CSVs for that session, or pass {MARKET_DATE_OVERRIDE_FLAG} "
+            "after confirming the date by hand."
+        )
 
 
 def _parse_number(value: str, decimal_separator: str = ",") -> float:
@@ -228,7 +377,13 @@ def _validate_live_ticker_coverage(source_rows: int, eligible_rows: int, distinc
     return coverage
 
 
-def import_daily_csv_command(settings: Settings, snapshot_date: str, data_dir: str = "data") -> str:
+def import_daily_csv_command(
+    settings: Settings,
+    snapshot_date: str,
+    data_dir: str = "data",
+    *,
+    allow_market_date_mismatch: bool = False,
+) -> str:
     target_date = date.fromisoformat(snapshot_date)
     base = settings.base_dir / data_dir
     ticker_map = _load_ticker_map(settings.data_dir / "ticker_map.csv")
@@ -237,6 +392,9 @@ def import_daily_csv_command(settings: Settings, snapshot_date: str, data_dir: s
     teknik = _read_csv(base / "teknik.csv")
     temel = _read_csv(base / "temel.csv")
     decimal_separator = _detect_decimal_separator(fiyat)
+    market_check = inspect_market_date(fiyat, target_date)
+    validate_market_date(market_check, allow_mismatch=allow_market_date_mismatch)
+    market_date_override = allow_market_date_mismatch and market_check.status != "match"
 
     performans_map = {_normalize_key(row.get("ISIM", "")): row for row in performans if row.get("ISIM")}
     teknik_map = {_normalize_key(row.get("ISIM", "")): row for row in teknik if row.get("ISIM")}
@@ -250,19 +408,24 @@ def import_daily_csv_command(settings: Settings, snapshot_date: str, data_dir: s
     skipped_non_equity_count = 0
     skipped_unmapped_count = 0
     skipped_malformed_count = 0
+    skipped_stale_count = 0
     skipped_symbol_conflict_count = 0
     invalid_symbol_count = 0
     source_map_disagreement_count = 0
     unmapped_names: list[str] = []
     used_tickers: set[str] = set()
 
-    for row in fiyat:
+    for row_index, row in enumerate(fiyat):
         company_name = row.get("ISIM", "").strip()
         if not company_name:
             continue
         key = _normalize_key(company_name)
         if _is_non_equity_key(key) and key not in ALLOWED_NON_EQUITY_SOURCE_KEYS:
             skipped_non_equity_count += 1
+            continue
+        # A row whose last trade predates the market date is an old price, not today's.
+        if row_index in market_check.stale_rows:
+            skipped_stale_count += 1
             continue
         perf = performans_map.get(key)
         tech = teknik_map.get(key)
@@ -352,7 +515,7 @@ def import_daily_csv_command(settings: Settings, snapshot_date: str, data_dir: s
         price_rows.append((ticker, target_date, reference_price, last_price, volume))
 
     distinct_tickers = len({snapshot.ticker for snapshot in snapshots})
-    eligible_rows = max(len(fiyat) - skipped_non_equity_count, 0)
+    eligible_rows = max(len(fiyat) - skipped_non_equity_count - skipped_stale_count, 0)
     ticker_coverage = _validate_live_ticker_coverage(len(fiyat), eligible_rows, distinct_tickers)
     source_files = ["fiyat.csv", "performans.csv", "teknik.csv", "temel.csv"]
     price_basis = "previous_close_to_last_from_daily_change_pct"
@@ -376,6 +539,9 @@ def import_daily_csv_command(settings: Settings, snapshot_date: str, data_dir: s
             "price_basis": price_basis,
             "source_files": source_files,
             "unmapped_names": unmapped_names,
+            "market_date": market_check.market_date.isoformat() if market_check.market_date else None,
+            "skipped_stale_count": skipped_stale_count,
+            "market_date_override": market_date_override,
         },
     )
     return json.dumps(
@@ -394,6 +560,11 @@ def import_daily_csv_command(settings: Settings, snapshot_date: str, data_dir: s
             "skipped_non_equity_count": skipped_non_equity_count,
             "skipped_unmapped_count": skipped_unmapped_count,
             "skipped_malformed_count": skipped_malformed_count,
+            "market_date": market_check.market_date.isoformat() if market_check.market_date else None,
+            "market_date_status": market_check.status,
+            "market_date_override": market_date_override,
+            "skipped_stale_count": skipped_stale_count,
+            "zaman_missing_count": market_check.zaman_missing_count,
             "decimal_separator": decimal_separator,
             "ticker_coverage": round(ticker_coverage, 4),
             "price_basis": price_basis,
@@ -403,7 +574,9 @@ def import_daily_csv_command(settings: Settings, snapshot_date: str, data_dir: s
     )
 
 
-def import_daily_csv_folder_command(settings: Settings, folder: str) -> str:
+def import_daily_csv_folder_command(
+    settings: Settings, folder: str, *, allow_market_date_mismatch: bool = False
+) -> str:
     folder_path = settings.base_dir / folder
     folder_date = folder_path.name
     target_trade_date = None
@@ -413,7 +586,14 @@ def import_daily_csv_folder_command(settings: Settings, folder: str) -> str:
         snapshot_date = previous_trading_session(label_date).isoformat()
     else:
         snapshot_date = folder_date
-    result = json.loads(import_daily_csv_command(settings=settings, snapshot_date=snapshot_date, data_dir=folder))
+    result = json.loads(
+        import_daily_csv_command(
+            settings=settings,
+            snapshot_date=snapshot_date,
+            data_dir=folder,
+            allow_market_date_mismatch=allow_market_date_mismatch,
+        )
+    )
     if target_trade_date is not None:
         result["target_trade_date"] = target_trade_date.isoformat()
     return json.dumps(result, indent=2)

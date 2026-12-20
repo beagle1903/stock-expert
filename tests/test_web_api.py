@@ -1172,6 +1172,57 @@ class RoutineWebApiTests(unittest.TestCase):
             any("No confirmed variable-date BIST holidays" in warning for warning in confirmed["warnings"])
         )
 
+    def write_fiyat_zaman(self, values: list[str], modified: date = date(2026, 7, 14)) -> None:
+        timestamp = datetime(modified.year, modified.month, modified.day, 18, 0).timestamp()
+        path = self.data_dir / "fiyat.csv"
+        lines = ['"İsim","Son","Zaman"'] + [f'"Co {index}","1,00","{value}"' for index, value in enumerate(values)]
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8-sig")
+        os.utime(path, (timestamp, timestamp))
+
+    def test_preview_reports_matching_market_date_and_stale_rows(self) -> None:
+        self.write_inputs()
+        self.write_fiyat_zaman(["14/07", "14/07", "14/07", "10/07"])
+
+        preview = build_routine_preview(self.settings, "2026-07-14", today=date(2026, 7, 14))
+
+        self.assertTrue(preview["ready"])
+        self.assertEqual(preview["marketDate"]["status"], "match")
+        self.assertEqual(preview["marketDate"]["date"], "2026-07-14")
+        self.assertEqual(preview["marketDate"]["staleRowCount"], 1)
+        self.assertNotIn("blockingIssue", preview["marketDate"])
+        self.assertTrue(any("1 fiyat.csv rows last traded before 2026-07-14" in w for w in preview["warnings"]))
+        self.assertFalse(any("unverified" in w for w in preview["warnings"]))
+
+    def test_preview_blocks_a_market_date_mismatch(self) -> None:
+        self.write_inputs(modified=date(2026, 7, 15))
+        self.write_fiyat_zaman(["15/07", "15/07", "14/07"], modified=date(2026, 7, 15))
+
+        preview = build_routine_preview(self.settings, "2026-07-14", today=date(2026, 7, 15))
+
+        self.assertFalse(preview["ready"])
+        self.assertEqual(preview["marketDate"]["status"], "mismatch")
+        self.assertEqual(preview["marketDate"]["date"], "2026-07-15")
+        self.assertTrue(any("market date at 2026-07-15" in issue for issue in preview["blockingIssues"]))
+
+    def test_preview_without_zaman_warns_that_the_market_date_is_unverified(self) -> None:
+        self.write_inputs()
+
+        preview = build_routine_preview(self.settings, "2026-07-14", today=date(2026, 7, 14))
+
+        self.assertTrue(preview["ready"])
+        self.assertEqual(preview["marketDate"]["status"], "unavailable")
+        self.assertIsNone(preview["marketDate"]["date"])
+        self.assertTrue(any("unverified" in w for w in preview["warnings"]))
+
+    def test_preview_token_changes_with_the_market_date(self) -> None:
+        self.write_inputs()
+        self.write_fiyat_zaman(["14/07", "14/07"])
+        first = build_routine_preview(self.settings, "2026-07-14", today=date(2026, 7, 14))
+        self.write_fiyat_zaman(["14/07", "10/07"])
+        second = build_routine_preview(self.settings, "2026-07-14", today=date(2026, 7, 14))
+
+        self.assertNotEqual(first["confirmationToken"], second["confirmationToken"])
+
     def test_preview_blocks_missing_and_stale_inputs(self) -> None:
         self.write_inputs(modified=date(2026, 7, 13))
         (self.data_dir / "temel.csv").unlink()

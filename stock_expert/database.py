@@ -4,7 +4,7 @@ import json
 import sqlite3
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
-from typing import Iterable, Iterator, TypedDict
+from typing import Iterable, Iterator, NotRequired, TypedDict
 
 from stock_expert.config import Settings
 from stock_expert.benchmark import UniverseBenchmark
@@ -53,6 +53,9 @@ class SnapshotQuality(TypedDict):
     price_basis: str
     source_files: list[str]
     unmapped_names: list[str]
+    market_date: NotRequired[str | None]
+    skipped_stale_count: NotRequired[int]
+    market_date_override: NotRequired[bool]
 
 
 SCHEMA = """
@@ -72,7 +75,10 @@ CREATE TABLE IF NOT EXISTS snapshot_runs (
     ticker_coverage REAL,
     decimal_separator TEXT,
     price_basis TEXT,
-    source_files_json TEXT
+    source_files_json TEXT,
+    market_date TEXT,
+    skipped_stale_count INTEGER,
+    market_date_override INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS snapshot_mapping_failures (
@@ -561,8 +567,16 @@ def _ensure_review_integrity(conn: sqlite3.Connection) -> None:
     )
 
 
-# PRAGMA user_version: 1 = candidate_outcomes rebuilt with an owning review (#51).
-SCHEMA_VERSION = 1
+# PRAGMA user_version: 1 = candidate_outcomes rebuilt with an owning review (#51);
+# 2 = snapshot_runs records the Zaman market date and stale-row count (#46).
+SCHEMA_VERSION = 2
+
+# Columns added by user_version 2. Existing snapshots keep NULL: not captured.
+_SNAPSHOT_MARKET_DATE_COLUMNS = {
+    "market_date": "TEXT",
+    "skipped_stale_count": "INTEGER",
+    "market_date_override": "INTEGER",
+}
 
 _CANDIDATE_OUTCOME_COLUMNS = (
     "signal_date, review_date, ticker, candidate_rank, score, momentum, volume, technical, "
@@ -580,16 +594,27 @@ def _apply_versioned_migrations(conn: sqlite3.Connection) -> None:
     conn.execute("BEGIN IMMEDIATE")
     try:
         # Another process may have migrated while this one waited for the write lock.
-        if int(conn.execute("PRAGMA user_version").fetchone()[0]) >= SCHEMA_VERSION:
+        version = int(conn.execute("PRAGMA user_version").fetchone()[0])
+        if version >= SCHEMA_VERSION:
             conn.execute("COMMIT")
             return
-        _rebuild_candidate_outcome_owners(conn)
-        _check_candidate_outcome_foreign_keys(conn)
+        if version < 1:
+            _rebuild_candidate_outcome_owners(conn)
+            _check_candidate_outcome_foreign_keys(conn)
+        if version < 2:
+            _add_snapshot_market_date_columns(conn)
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         conn.execute("COMMIT")
     except BaseException:
         conn.execute("ROLLBACK")
         raise
+
+
+def _add_snapshot_market_date_columns(conn: sqlite3.Connection) -> None:
+    # A fresh database already has them from SCHEMA.
+    for name, definition in _SNAPSHOT_MARKET_DATE_COLUMNS.items():
+        if not _has_column(conn, "snapshot_runs", name):
+            conn.execute(f"ALTER TABLE snapshot_runs ADD COLUMN {name} {definition}")
 
 
 def _candidate_outcomes_table_sql() -> str:
@@ -759,7 +784,10 @@ def persist_daily_snapshot(
                     ticker_coverage = ?,
                     decimal_separator = ?,
                     price_basis = ?,
-                    source_files_json = ?
+                    source_files_json = ?,
+                    market_date = ?,
+                    skipped_stale_count = ?,
+                    market_date_override = ?
                 WHERE id = ?
                 """,
                 (
@@ -773,6 +801,9 @@ def persist_daily_snapshot(
                     quality["decimal_separator"],
                     quality["price_basis"],
                     json.dumps(quality["source_files"]),
+                    quality.get("market_date"),
+                    quality.get("skipped_stale_count"),
+                    int(bool(quality.get("market_date_override", False))),
                     snapshot_id,
                 ),
             )

@@ -199,6 +199,7 @@ class CliRoutineTests(unittest.TestCase):
             settings=self.settings,
             snapshot_date="2026-04-21",
             data_dir="data/live",
+            allow_market_date_mismatch=False,
         )
 
         with (
@@ -257,7 +258,24 @@ class CliRoutineTests(unittest.TestCase):
         ):
             self.assertEqual(cli.main(), 0)
 
-        folder_import.assert_called_once_with(settings=self.settings, folder="data/20260421")
+        folder_import.assert_called_once_with(
+            settings=self.settings, folder="data/20260421", allow_market_date_mismatch=False
+        )
+
+        with (
+            patch("stock_expert.cli.get_settings", return_value=self.settings),
+            patch("stock_expert.cli.import_daily_csv_folder_command", return_value="folder") as folder_import,
+            patch(
+                "sys.argv",
+                ["stocks", "import-daily-folder", "--folder", "data/20260421", "--allow-market-date-mismatch"],
+            ),
+            redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(cli.main(), 0)
+
+        folder_import.assert_called_once_with(
+            settings=self.settings, folder="data/20260421", allow_market_date_mismatch=True
+        )
 
     def test_routine_reports_unsafe_daily_csv_without_running_strategy(self) -> None:
         with (
@@ -429,6 +447,7 @@ class CliRoutineTests(unittest.TestCase):
             settings=self.settings,
             snapshot_date="2026-11-06",
             data_dir="data",
+            allow_market_date_mismatch=False,
         )
         ensure_bucketed_default_pilot.assert_called_once_with(self.settings, friday)
         market_context_output.assert_called_once_with(friday)
@@ -799,7 +818,9 @@ class CliReviewEvidenceGuardTests(unittest.TestCase):
 
         self.assertEqual(exit_code, 0)
         check_review_evidence.assert_called_once_with(self.settings, friday)
-        csv_import.assert_called_once_with(settings=self.settings, snapshot_date="2026-11-06", data_dir="data")
+        csv_import.assert_called_once_with(
+            settings=self.settings, snapshot_date="2026-11-06", data_dir="data", allow_market_date_mismatch=False
+        )
         review_output.assert_called_once_with(self.settings, friday, ranking_context=ANY)
         self.assertNotIn("Refusing", stderr.getvalue())
         self.assertEqual(json.loads(stdout.getvalue().split("\n\n", 1)[0])["routine_date"], "2026-11-06")
@@ -970,6 +991,32 @@ class CliRoutineEndToEndTests(unittest.TestCase):
                 )
             ]
             return {table: sorted(conn.execute(f"SELECT * FROM {table}").fetchall(), key=repr) for table in tables}
+
+    def _set_zaman(self, folder: str, value: str) -> None:
+        path = self.base_dir / folder / "fiyat.csv"
+        text = path.read_text(encoding="utf-8-sig").replace("18:09:44", value)
+        path.write_text(text, encoding="utf-8-sig")
+
+    def test_routine_refuses_a_bundle_from_another_market_date_until_overridden(self) -> None:
+        # Day-one CSVs whose Zaman says the next session: the snapshot would be misdated.
+        self._set_zaman("day1", "10/06")
+
+        exit_code, _, stderr = self._routine(self.DAY_ONE, "day1")
+
+        self.assertEqual(exit_code, 1)
+        self.assertIn("market date at 2026-06-10", stderr)
+        self.assertIn("--allow-market-date-mismatch", stderr)
+        self.assertEqual(self._rows("SELECT COUNT(*) FROM snapshot_runs"), [(0,)])
+
+        exit_code, _, stderr = self._run(
+            "routine", "--date", self.DAY_ONE, "--data-dir", "day1", "--allow-market-date-mismatch"
+        )
+
+        self.assertEqual(exit_code, 0, stderr)
+        self.assertEqual(
+            self._rows("SELECT snapshot_date, market_date, market_date_override, skipped_stale_count FROM snapshot_runs"),
+            [("2026-06-09", "2026-06-10", 1, 0)],
+        )
 
     def test_each_routine_initializes_the_schema_exactly_once(self) -> None:
         # init_db runs once per process at the CLI entry point, never inside a
