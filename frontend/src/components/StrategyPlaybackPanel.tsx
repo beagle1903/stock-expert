@@ -1,5 +1,5 @@
 import { ArrowRight, SpinnerGap } from "@phosphor-icons/react";
-import { openCloseSummaryDisplay, pickOpenCloseDisplay } from "../data/openCloseViewModel.mjs";
+import { openCloseArmText, openCloseSummaryDisplay, pickOpenCloseDisplay } from "../data/openCloseViewModel.mjs";
 import { playbackNotices } from "../data/strategyPlaybackViewModel.mjs";
 import type { OpenCloseSummary } from "../domain/openClose";
 import type { StrategyPlayback } from "../domain/strategyPlayback";
@@ -58,7 +58,7 @@ export function StrategyPlaybackPanel({ playback, loading }: {
       ) : (
         <div className="table-scroll">
           <table className="evidence-table playback-table">
-            <thead><tr><th>Pick</th><th>Candidate</th><th>Bucket</th><th>Score</th><th>Outcome</th><th>Open to close (Yahoo) · gap</th></tr></thead>
+            <thead><tr><th>Pick</th><th>Candidate</th><th>Bucket</th><th>Score</th><th>Outcome</th><th><abbr title="Open to close (Yahoo)" aria-label="Open to close (Yahoo)">Yahoo O→C</abbr></th><th>Gap</th></tr></thead>
             <tbody>
               {playback.basket.picks.map((pick) => {
                 const secondary = pickOpenCloseDisplay(pick.openToClose);
@@ -69,7 +69,8 @@ export function StrategyPlaybackPanel({ playback, loading }: {
                   <td>{pick.selectionBucket ? label(pick.selectionBucket) : "—"}</td>
                   <td>{fixed(pick.score)}</td>
                   <td className={valueTone(pick.outcome.returnPct)}>{percent(pick.outcome.returnPct)} <small>{pick.outcome.won ? "win" : "loss"}</small></td>
-                  <td className={secondary.tone}>{secondary.text}{secondary.captured && <small> gap {secondary.gapText}</small>}</td>
+                  <td className={secondary.tone}>{secondary.text}</td>
+                  <td className="neutral">{secondary.gapText}</td>
                 </tr>
                 );
               })}
@@ -96,7 +97,7 @@ function OpenCloseArmNote({ summary }: { summary: OpenCloseSummary | undefined }
   const secondary = openCloseSummaryDisplay(summary);
   return (
     <small className={`open-close-inline ${secondary.tone}`} title={secondary.detail}>
-      Open to close (Yahoo) {secondary.text}{secondary.captured && ` · gap ${secondary.gapText}`}
+      {openCloseArmText(summary)}
     </small>
   );
 }

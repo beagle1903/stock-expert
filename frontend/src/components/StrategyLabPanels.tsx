@@ -1,5 +1,5 @@
 import { beatingUniverseLabel, evidenceWindowOptions, findStrategySummary, guardrailDisplay } from "../data/strategyEvidenceViewModel.mjs";
-import { openCloseSummaryDisplay } from "../data/openCloseViewModel.mjs";
+import { openCloseArmText, openCloseSummaryDisplay } from "../data/openCloseViewModel.mjs";
 import type { EvidenceWindow, PilotSessionArm, StrategyEvidence } from "../domain/strategyEvidence";
 import { displayDate, fixed, label, percent, ratioPercent, valueTone } from "../format";
 
@@ -176,7 +176,7 @@ function PilotArmCell({ arm }: { arm: PilotSessionArm | null }) {
     <td className={valueTone(arm.averageReturn)}>
       {percent(arm.averageReturn)}
       <small className={`open-close-inline ${secondary.tone}`} title={secondary.detail}>
-        Open to close (Yahoo) {secondary.text}{secondary.captured && ` · gap ${secondary.gapText}`}
+        {openCloseArmText(arm.openToClose)}
       </small>
     </td>
   );

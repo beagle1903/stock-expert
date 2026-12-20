@@ -390,7 +390,7 @@ button:focus-visible {
 .review-metrics {
   margin: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  grid-template-columns: repeat(3, 1fr);
   padding: 14px 0;
   border-bottom: 1px solid var(--line);
 }
@@ -429,6 +429,11 @@ button:focus-visible {
   font-size: 13px;
   line-height: 1.45;
 }
+
+.open-close-summary strong small { font-weight: 400; color: var(--muted); }
+.open-close-summary strong.positive { color: var(--teal); }
+.open-close-summary strong.negative { color: var(--rose); }
+.review-panel .table-scroll .outcome-table { min-width: 420px; }
 
 .open-close-inline {
   display: block;

@@ -970,6 +970,13 @@ def persist_yahoo_prices(
     return snapshot_ids
 
 
+# A Yahoo run counts for open-to-close only when imported after the review day's
+# close: BIST closes 18:00 Istanbul (15:00 UTC) plus the closing auction, and
+# snapshot_runs.imported_at is UTC. An intraday download would otherwise freeze a
+# partial bar as permanent evidence (#50, same risk as #46).
+OPEN_CLOSE_MIN_IMPORT_UTC_TIME = "15:30:00"
+
+
 def capture_open_close_returns(settings: Settings, review_date: date) -> int:
     with connect(settings) as conn:
         return _capture_open_close_returns_conn(conn, review_date)
@@ -981,7 +988,8 @@ def _capture_open_close_returns_conn(conn: sqlite3.Connection, review_date: date
     Targets only tickers already reviewed on ``review_date``: operational review
     picks and both bucketed-default pilot arms (not LLM shadow pilots). Reads
     only the ``yahoo_ohlcv`` bar dated ``review_date`` itself (newest such run per
-    ticker), so no later bar can leak in. Insert-once: an existing row is never
+    ticker), so no later bar can leak in, and only from a run imported after that
+    day's close, so a partial intraday bar is never captured. Insert-once: an existing row is never
     replaced, and nothing here touches a primary figure. Returns rows added.
     """
     day = review_date.isoformat()
@@ -997,6 +1005,7 @@ def _capture_open_close_returns_conn(conn: sqlite3.Connection, review_date: date
         JOIN snapshot_runs AS r ON r.id = s.snapshot_id
         WHERE r.source_label = '{YAHOO_OHLCV_SOURCE}'
           AND r.snapshot_date = :day
+          AND r.imported_at >= :after_close
           AND s.date = :day
           AND s.open_price > 0
           AND s.close_price > 0
@@ -1006,6 +1015,7 @@ def _capture_open_close_returns_conn(conn: sqlite3.Connection, review_date: date
               JOIN snapshot_runs AS r2 ON r2.id = s2.snapshot_id
               WHERE r2.source_label = '{YAHOO_OHLCV_SOURCE}'
                 AND r2.snapshot_date = :day
+                AND r2.imported_at >= :after_close
                 AND s2.date = :day
                 AND s2.ticker = s.ticker
                 AND s2.open_price > 0
@@ -1022,7 +1032,7 @@ def _capture_open_close_returns_conn(conn: sqlite3.Connection, review_date: date
               WHERE pilot.pilot_name = :pilot AND pilot.review_date = :day
           )
         """,
-        {"day": day, "pilot": PILOT_NAME},
+        {"day": day, "pilot": PILOT_NAME, "after_close": f"{day} {OPEN_CLOSE_MIN_IMPORT_UTC_TIME}"},
     )
     return int(cursor.rowcount or 0)
 
@@ -1853,7 +1863,9 @@ def persist_review_bundle(
                 review_date=review_date,
                 target_prices=pilot_target_prices,
             )
-        # Secondary evidence only (#50): written after every primary figure.
+        # Secondary evidence only (#50): written after every primary figure. An
+        # idempotent rerun returns early above; bars stored after the first run
+        # are picked up by the late fill in persist_yahoo_prices instead.
         _capture_open_close_returns_conn(conn, review_date)
         return review_run_id, True
 

@@ -7,7 +7,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
 
-import { openCloseSummaryDisplay, pickOpenCloseDisplay } from "../src/data/openCloseViewModel.mjs";
+import { openCloseArmText, openCloseSummaryDisplay, pickOpenCloseDisplay } from "../src/data/openCloseViewModel.mjs";
 
 const captured = (returnPct, gapContribution) => ({
   status: "captured",
@@ -36,7 +36,6 @@ test("pick display shows open-to-close and gap, or not captured", () => {
     text: "+2.00%",
     tone: "positive",
     gapText: "+3.50%",
-    gapTone: "positive",
   });
   assert.equal(pickOpenCloseDisplay(captured(-0.01, -0.005)).tone, "negative");
   for (const missing of [notCaptured, undefined, null]) {
@@ -45,6 +44,19 @@ test("pick display shows open-to-close and gap, or not captured", () => {
     assert.equal(display.text, "Not captured");
     assert.equal(display.gapText, "—");
   }
+});
+
+test("arm text shows partial coverage visibly and never reads not captured as zero", () => {
+  const base = { basis: "yahoo_open_to_close", source: "yahoo_ohlcv", primaryAverageReturn: 0.03, gapContribution: 0.02 };
+  assert.equal(
+    openCloseArmText({ ...base, status: "partial", capturedCount: 2, pickCount: 5, averageReturn: 0.01 }),
+    "Yahoo O→C +1.00% (2 of 5 picks) · gap +2.00%",
+  );
+  assert.equal(
+    openCloseArmText({ ...base, status: "captured", capturedCount: 5, pickCount: 5, averageReturn: 0.01 }),
+    "Yahoo O→C +1.00% · gap +2.00%",
+  );
+  assert.equal(openCloseArmText(undefined), "Yahoo O→C: not captured");
 });
 
 test("summary display names coverage, the like-for-like primary, and the gap", () => {
@@ -59,6 +71,9 @@ test("summary display names coverage, the like-for-like primary, and the gap", (
     gapContribution: 0.02,
   });
   assert.equal(display.text, "+1.00%");
+  assert.equal(display.partial, true);
+  // Partial coverage is visible text, not hover-only.
+  assert.equal(display.coverageText, "2 of 3 picks");
   assert.equal(display.gapText, "+2.00%");
   assert.match(display.detail, /2 of 3 picks/);
   assert.match(display.detail, /primary \+3\.00%/);
@@ -117,7 +132,8 @@ test("review panel shows both bases for each pick", async () => {
   assert.match(html, />Gap</);
   assert.match(html, /\+5\.00%.*\+2\.00%.*\+3\.00%/s);
   assert.match(html, /Not captured/);
-  assert.match(html, /1 of 2 picks/);
+  assert.match(html, /\(1 of 2 picks\)/);
+  assert.match(html, /table-scroll/);
   // A legacy payload without the field still renders, as not captured.
   const legacy = renderToStaticMarkup(
     createElement(ReviewPanel, { review: { ...review, openToClose: undefined, outcomes: [{ ticker: "AAA", returnPct: 0.05, won: true }] } }),

@@ -16,11 +16,14 @@ from pathlib import Path
 from stock_expert.config import Settings
 from stock_expert.database import (
     SCHEMA_VERSION,
+    YAHOO_OHLCV_SOURCE,
     capture_open_close_returns,
     connect,
+    create_snapshot_run,
     init_db,
     persist_daily_snapshot,
     persist_yahoo_prices,
+    upsert_prices,
 )
 from stock_expert.open_close import (
     OPEN_CLOSE_SOURCE,
@@ -184,6 +187,14 @@ class OpenCloseReviewTestCase(unittest.TestCase):
                 "selected_bucketed, bucketed_bucket, return_pct, won FROM candidate_outcomes ORDER BY ticker",
             ),
             "weights": self._rows(settings, "SELECT date, momentum_weight, volume_weight FROM weights ORDER BY date"),
+            "universe_benchmarks": self._rows(
+                settings, "SELECT review_date, universe_size, mean_return, median_return FROM review_universe_benchmarks"
+            ),
+            "missed_movers": self._rows(
+                settings,
+                "SELECT mover_order, ticker, classification, reason, close_change_return, data_status, candidate_rank, "
+                "selection_note FROM review_missed_mover_results ORDER BY mover_order",
+            ),
         }
 
     def _open_close_rows(self, settings: Settings) -> list[dict[str, object]]:
@@ -248,6 +259,29 @@ class YahooIsolationTests(OpenCloseReviewTestCase):
         review = load_review_by_id(settings, 1)
         self.assertEqual(review["openToClose"]["status"], "not_captured")
         self.assertTrue(all(item["openToClose"]["status"] == "not_captured" for item in review["outcomes"]))
+
+
+class IntradayYahooTests(OpenCloseReviewTestCase):
+    def test_a_yahoo_run_imported_before_the_close_is_never_captured(self) -> None:
+        settings = self._settings("intraday")
+        self._seed(settings)
+        self._review_flow(settings)
+        ticker = load_review_by_id(settings, 1)["outcomes"][0]["ticker"]
+        # A download during the review session: a partial bar dated the review date.
+        partial_id = create_snapshot_run(settings, TRADE_DATE, YAHOO_OHLCV_SOURCE, "test/intraday")
+        upsert_prices(settings, [(partial_id, ticker, TRADE_DATE, 10.0, 10.3, 1.0)])
+        with connect(settings) as conn:
+            conn.execute(
+                "UPDATE snapshot_runs SET imported_at = ? WHERE id = ?", (f"{TRADE_DATE} 15:29:59", partial_id)
+            )
+        self.assertEqual(capture_open_close_returns(settings, TRADE_DATE), 0)
+        self.assertEqual(self._open_close_rows(settings), [])
+
+        # A run imported after the close is captured, and the partial bar is not used.
+        persist_yahoo_prices(settings, [(ticker, TRADE_DATE, 10.0, 10.1, 1.0)])
+        rows = self._open_close_rows(settings)
+        self.assertEqual([(row["ticker"], row["return_pct"]) for row in rows], [(ticker, 0.01)])
+        self.assertNotEqual(rows[0]["source_snapshot_id"], partial_id)
 
 
 class LateFillTests(OpenCloseReviewTestCase):
