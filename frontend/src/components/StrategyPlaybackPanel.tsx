@@ -1,9 +1,9 @@
 import { ArrowRight, SpinnerGap } from "@phosphor-icons/react";
-import { openCloseArmText, openCloseSummaryDisplay, pickOpenCloseDisplay } from "../data/openCloseViewModel.mjs";
+import { pickOpenCloseDisplay } from "../data/openCloseViewModel.mjs";
 import { playbackNotices } from "../data/strategyPlaybackViewModel.mjs";
-import type { OpenCloseSummary } from "../domain/openClose";
 import type { StrategyPlayback } from "../domain/strategyPlayback";
 import { displayDate, fixed, label, percent, ratioPercent, valueTone } from "../format";
+import { OpenCloseArmLine } from "./OpenCloseArmLine";
 
 export function StrategyPlaybackPanel({ playback, loading }: {
   playback: StrategyPlayback | null;
@@ -85,7 +85,7 @@ export function StrategyPlaybackPanel({ playback, loading }: {
       {playback.pilotComparison.arms.length > 0 ? (
         <div className="playback-arm-grid">
           {playback.pilotComparison.arms.map((arm) => (
-            <div key={arm.strategy}><span>{label(arm.strategy)}</span><strong className={valueTone(arm.averageReturn)}>{percent(arm.averageReturn)}</strong><small>{arm.wins}/{arm.evaluatedCount} wins · {arm.isComplete ? "complete" : "incomplete"}</small><OpenCloseArmNote summary={arm.openToClose} /></div>
+            <div key={arm.strategy}><span>{label(arm.strategy)}</span><strong className={valueTone(arm.averageReturn)}>{percent(arm.averageReturn)}</strong><small>{arm.wins}/{arm.evaluatedCount} wins · {arm.isComplete ? "complete" : "incomplete"}</small><OpenCloseArmLine summary={arm.openToClose} /></div>
           ))}
         </div>
       ) : <p className="evidence-empty-inline">This signal snapshot has no stored paired pilot session.</p>}
@@ -93,11 +93,3 @@ export function StrategyPlaybackPanel({ playback, loading }: {
   );
 }
 
-function OpenCloseArmNote({ summary }: { summary: OpenCloseSummary | undefined }) {
-  const secondary = openCloseSummaryDisplay(summary);
-  return (
-    <small className={`open-close-inline ${secondary.tone}`} title={secondary.detail}>
-      {openCloseArmText(summary)}
-    </small>
-  );
-}

@@ -17,4 +17,14 @@ export function openCloseSummaryDisplay(summary: OpenCloseSummary | null | undef
   gapText: string;
   detail: string;
 };
+export function openCloseArmParts(summary: OpenCloseSummary | null | undefined): {
+  captured: boolean;
+  label: string;
+  valueText: string | null;
+  valueTone: Tone;
+  coverageText: string | null;
+  gapText: string | null;
+  gapTone: "neutral" | null;
+  detail: string;
+};
 export function openCloseArmText(summary: OpenCloseSummary | null | undefined): string;

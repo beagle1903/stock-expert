@@ -53,10 +53,30 @@ export function openCloseSummaryDisplay(summary) {
   };
 }
 
-/** One short visible line for a pilot arm: value, partial coverage, and gap. */
-export function openCloseArmText(summary) {
+/**
+ * One short visible line for a pilot arm, in parts so only the Yahoo value takes
+ * a sign colour; the gap stays neutral like the Reviews table Gap column.
+ */
+export function openCloseArmParts(summary) {
   const display = openCloseSummaryDisplay(summary);
-  if (!display.captured) return "Yahoo O→C: not captured";
-  const coverage = display.coverageText ? ` (${display.coverageText})` : "";
-  return `Yahoo O→C ${display.text}${coverage} · gap ${display.gapText}`;
+  if (!display.captured) {
+    return { captured: false, label: "Yahoo O→C: not captured", valueText: null, valueTone: "neutral", coverageText: null, gapText: null, gapTone: null, detail: display.detail };
+  }
+  return {
+    captured: true,
+    label: "Yahoo O→C",
+    valueText: display.text,
+    valueTone: display.tone,
+    coverageText: display.coverageText ? ` (${display.coverageText})` : null,
+    gapText: ` · gap ${display.gapText}`,
+    gapTone: "neutral",
+    detail: display.detail,
+  };
+}
+
+/** The same line as plain text. */
+export function openCloseArmText(summary) {
+  const parts = openCloseArmParts(summary);
+  if (!parts.captured) return parts.label;
+  return `${parts.label} ${parts.valueText}${parts.coverageText ?? ""}${parts.gapText}`;
 }

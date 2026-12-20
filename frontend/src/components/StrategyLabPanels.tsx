@@ -1,5 +1,5 @@
 import { beatingUniverseLabel, evidenceWindowOptions, findStrategySummary, guardrailDisplay } from "../data/strategyEvidenceViewModel.mjs";
-import { openCloseArmText, openCloseSummaryDisplay } from "../data/openCloseViewModel.mjs";
+import { OpenCloseArmLine } from "./OpenCloseArmLine";
 import type { EvidenceWindow, PilotSessionArm, StrategyEvidence } from "../domain/strategyEvidence";
 import { displayDate, fixed, label, percent, ratioPercent, valueTone } from "../format";
 
@@ -171,13 +171,10 @@ export function BreadthEvidencePanel({ evidence }: { evidence: StrategyEvidence 
 
 function PilotArmCell({ arm }: { arm: PilotSessionArm | null }) {
   if (!arm) return <td className="neutral">—</td>;
-  const secondary = openCloseSummaryDisplay(arm.openToClose);
   return (
     <td className={valueTone(arm.averageReturn)}>
       {percent(arm.averageReturn)}
-      <small className={`open-close-inline ${secondary.tone}`} title={secondary.detail}>
-        {openCloseArmText(arm.openToClose)}
-      </small>
+      <OpenCloseArmLine summary={arm.openToClose} />
     </td>
   );
 }

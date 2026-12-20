@@ -443,8 +443,12 @@ button:focus-visible {
   color: var(--muted);
 }
 
-.open-close-inline.positive { color: var(--teal); }
-.open-close-inline.negative { color: var(--rose); }
+.open-close-inline .open-close-value.positive { color: var(--teal); }
+.open-close-inline .open-close-value.negative { color: var(--rose); }
+/* Same neutral as the Reviews table Gap column: the gap is not a win or loss. */
+.open-close-inline .open-close-gap { color: var(--text); }
+/* The playback arm cards capitalize their spans; keep the "gap" label lowercase. */
+.open-close-inline span { text-transform: none; }
 
 .outcome-table {
   width: 100%;

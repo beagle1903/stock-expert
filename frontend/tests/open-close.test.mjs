@@ -7,7 +7,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
 
-import { openCloseArmText, openCloseSummaryDisplay, pickOpenCloseDisplay } from "../src/data/openCloseViewModel.mjs";
+import { openCloseArmParts, openCloseArmText, openCloseSummaryDisplay, pickOpenCloseDisplay } from "../src/data/openCloseViewModel.mjs";
 
 const captured = (returnPct, gapContribution) => ({
   status: "captured",
@@ -139,4 +139,61 @@ test("review panel shows both bases for each pick", async () => {
     createElement(ReviewPanel, { review: { ...review, openToClose: undefined, outcomes: [{ ticker: "AAA", returnPct: 0.05, won: true }] } }),
   );
   assert.match(legacy, /Not captured/);
+});
+
+const armSummary = (averageReturn, gapContribution) => ({
+  status: "partial",
+  basis: "yahoo_open_to_close",
+  source: "yahoo_ohlcv",
+  capturedCount: 2,
+  pickCount: 5,
+  averageReturn,
+  primaryAverageReturn: averageReturn + gapContribution,
+  gapContribution,
+});
+
+test("arm parts tone only the Yahoo value; the gap stays neutral", () => {
+  const up = openCloseArmParts(armSummary(0.0025, 0.0072));
+  assert.equal(up.valueText, "+0.25%");
+  assert.equal(up.valueTone, "positive");
+  assert.equal(up.coverageText, " (2 of 5 picks)");
+  assert.equal(up.gapText, " · gap +0.72%");
+  assert.equal(up.gapTone, "neutral");
+  assert.equal(openCloseArmParts(armSummary(-0.01, -0.02)).valueTone, "negative");
+  assert.equal(openCloseArmParts(undefined).label, "Yahoo O→C: not captured");
+});
+
+function assertNeutralGap(html) {
+  assert.match(html, /<span class="open-close-value positive">\+0\.25%<\/span>/);
+  assert.match(html, /<span class="open-close-gap neutral"> · gap \+0\.72%<\/span>/);
+  // The whole line no longer carries the value's sign colour.
+  assert.doesNotMatch(html, /open-close-inline (positive|negative)/);
+}
+
+test("pilot comparison cards and Strategy Lab session rows keep the gap neutral", async () => {
+  const arm = (strategy) => ({
+    strategy,
+    pickCount: 5,
+    evaluatedCount: 5,
+    wins: 1,
+    averageReturn: 0.0097,
+    isComplete: true,
+    openToClose: armSummary(0.0025, 0.0072),
+  });
+  const { OpenCloseArmLine } = await server.ssrLoadModule("/src/components/OpenCloseArmLine.tsx");
+  assertNeutralGap(renderToStaticMarkup(createElement(OpenCloseArmLine, { summary: arm("bucketed").openToClose })));
+  assert.match(
+    renderToStaticMarkup(createElement(OpenCloseArmLine, { summary: undefined })),
+    /<small class="open-close-inline neutral"[^>]*>Yahoo O→C: not captured<\/small>/,
+  );
+
+  const { PilotSessionTable } = await server.ssrLoadModule("/src/components/StrategyLabPanels.tsx");
+  const evidence = {
+    comparison: {
+      sessions: [
+        { signalSnapshotId: 190, signalDate: "2026-12-17", reviewDate: "2026-12-18", pairStatus: "complete", scoreRanked: arm("score_ranked"), bucketed: arm("bucketed") },
+      ],
+    },
+  };
+  assertNeutralGap(renderToStaticMarkup(createElement(PilotSessionTable, { evidence })));
 });
