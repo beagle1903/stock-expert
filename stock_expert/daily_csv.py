@@ -151,6 +151,8 @@ class MarketDateCheck:
     dated_row_count: int
     zaman_missing_count: int
     stale_rows: frozenset[int]
+    # Intraday rows from a capture day after the market date: future data for that snapshot.
+    newer_row_count: int = 0
 
     @property
     def stale_count(self) -> int:
@@ -233,6 +235,7 @@ def inspect_market_date(fiyat: list[dict[str, str]], signal_date: date) -> Marke
         return MarketDateCheck(signal_date, None, len(fiyat), 0, 0, missing, frozenset())
     # Ties go to the most recent date.
     market_date, modal_count = max(votes.items(), key=lambda item: (item[1], item[0]))
+    newer = sum(1 for value in parsed if value == "time") if capture_day > market_date else 0
     stale: set[int] = set()
     for index, (row, value) in enumerate(zip(fiyat, parsed)):
         if not isinstance(value, tuple) or _is_skipped_name((row.get("ISIM") or "").strip()):
@@ -248,6 +251,7 @@ def inspect_market_date(fiyat: list[dict[str, str]], signal_date: date) -> Marke
         dated_row_count=sum(votes.values()),
         zaman_missing_count=missing,
         stale_rows=frozenset(stale),
+        newer_row_count=newer,
     )
 
 
@@ -257,7 +261,13 @@ def inspect_market_date_file(path: Path, signal_date: date) -> MarketDateCheck:
 
 
 def market_date_consensus_problem(check: MarketDateCheck) -> str | None:
-    """A live-size bundle whose rows disagree too much on the date is unsafe even with the override."""
+    """A bundle that is unsafe even with the override: newer rows, or (live-size) too little agreement."""
+    if check.market_date is not None and check.newer_row_count:
+        return (
+            f"{check.newer_row_count} fiyat.csv rows show an intraday time, so they traded after the modal "
+            f"Zaman date {check.market_date.isoformat()}; storing them under that date would be future data. "
+            "The bundle mixes sessions; refresh it after the close."
+        )
     if check.market_date is None or check.row_count < MIN_LIVE_SOURCE_ROWS or not check.dated_row_count:
         return None
     share = check.modal_row_count / check.dated_row_count

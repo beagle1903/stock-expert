@@ -99,6 +99,25 @@ class MarketDateTests(unittest.TestCase):
         self.assertEqual(check.stale_count, 0)
 
 
+class MarketDateNewerRowTests(unittest.TestCase):
+    def test_intraday_rows_newer_than_an_older_modal_date_are_refused_even_with_override(self) -> None:
+        # Monday: mostly Friday dates, a minority already trading Monday.
+        rows = [_fiyat("18/12", f"F{i}") for i in range(10)] + [_fiyat("10:05", "M")]
+        with patch("stock_expert.daily_csv._local_today", return_value=date(2026, 12, 21)):
+            check = inspect_market_date(rows, date(2026, 12, 18))
+        self.assertEqual(check.market_date, date(2026, 12, 18))
+        self.assertEqual(check.newer_row_count, 1)
+        with self.assertRaisesRegex(DailyCsvError, "future data"):
+            validate_market_date(check, allow_mismatch=True)
+
+    def test_intraday_rows_on_the_market_date_are_not_newer(self) -> None:
+        rows = [_fiyat("10:05", "A"), _fiyat("10:06", "B"), _fiyat("17/12", "C")]
+        with patch("stock_expert.daily_csv._local_today", return_value=date(2026, 12, 18)):
+            check = inspect_market_date(rows, date(2026, 12, 18))
+        self.assertEqual(check.newer_row_count, 0)
+        self.assertIsNone(market_date_consensus_problem(check))
+
+
 class MarketDateConsensusTests(unittest.TestCase):
     def _check(self, modal: int, other: int) -> MarketDateCheck:
         rows = [_fiyat("18/12", f"M{i}") for i in range(modal)] + [_fiyat("01/12", f"O{i}") for i in range(other)]
