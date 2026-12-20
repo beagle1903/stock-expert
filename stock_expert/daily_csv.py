@@ -129,6 +129,15 @@ class DailyCsvError(RuntimeError):
 MARKET_DATE_OVERRIDE_FLAG = "--allow-market-date-mismatch"
 ZAMAN_DATE_RE = re.compile(r"^(\d{1,2})[./](\d{1,2})$")
 ZAMAN_TIME_RE = re.compile(r"^\d{1,2}:\d{2}(?::\d{2})?$")
+# A live-size bundle needs this share of dated rows on the modal date; otherwise
+# dropping the rest as stale would publish a thin universe that the coverage gate
+# no longer sees.
+MIN_MARKET_DATE_CONSENSUS = 0.75
+
+
+def _local_today() -> date:
+    """The capture day a time-of-day Zaman refers to (patched in tests)."""
+    return date.today()
 
 
 @dataclass(frozen=True)
@@ -195,19 +204,21 @@ def _is_skipped_name(company_name: str) -> bool:
 def inspect_market_date(fiyat: list[dict[str, str]], signal_date: date) -> MarketDateCheck:
     """Derive the modal market date from fiyat.csv's Zaman column and find stale rows.
 
-    After the close Zaman is DD/MM; during the session it is a time of day, which is
-    read as the requested signal date. Blank or unreadable values count as missing
+    After the close Zaman is DD/MM; during the session it is a time of day, which
+    means the row traded on the capture day (machine-local today), never the
+    requested signal date: an intraday file must not pass as an earlier session. Blank or unreadable values count as missing
     and never make a row stale. Stale rows (dated before the modal date) are counted
     only among equity rows the import would otherwise consider.
     """
     parsed: list[tuple[int, int] | str | None] = []
     votes: Counter[date] = Counter()
+    capture_day = _local_today()
     missing = 0
     for row in fiyat:
         raw = (row.get("ZAMAN") or "").strip()
         if ZAMAN_TIME_RE.fullmatch(raw):
             parsed.append("time")
-            votes[signal_date] += 1
+            votes[capture_day] += 1
             continue
         day_month = _zaman_day_month(raw)
         resolved = _nearest_year_date(*day_month, signal_date) if day_month else None
@@ -245,6 +256,20 @@ def inspect_market_date_file(path: Path, signal_date: date) -> MarketDateCheck:
     return inspect_market_date(_read_csv(path), signal_date)
 
 
+def market_date_consensus_problem(check: MarketDateCheck) -> str | None:
+    """A live-size bundle whose rows disagree too much on the date is unsafe even with the override."""
+    if check.market_date is None or check.row_count < MIN_LIVE_SOURCE_ROWS or not check.dated_row_count:
+        return None
+    share = check.modal_row_count / check.dated_row_count
+    if share >= MIN_MARKET_DATE_CONSENSUS:
+        return None
+    return (
+        f"Only {check.modal_row_count}/{check.dated_row_count} ({share:.1%}) fiyat.csv rows share the modal "
+        f"Zaman date {check.market_date.isoformat()}; required at least {MIN_MARKET_DATE_CONSENSUS:.0%}. "
+        "The bundle looks like a partial or broken refresh."
+    )
+
+
 def market_date_problem(check: MarketDateCheck) -> str | None:
     """Why the bundle cannot be stored under its signal date, or None when it can."""
     if check.market_date is None:
@@ -265,6 +290,9 @@ def market_date_problem(check: MarketDateCheck) -> str | None:
 
 def validate_market_date(check: MarketDateCheck, *, allow_mismatch: bool = False) -> None:
     """Refuse a bundle whose Zaman market date is not the signal date it would be stored under."""
+    consensus = market_date_consensus_problem(check)
+    if consensus:
+        raise DailyCsvError(consensus)
     problem = market_date_problem(check)
     if problem and not allow_mismatch:
         raise DailyCsvError(
@@ -394,7 +422,7 @@ def import_daily_csv_command(
     decimal_separator = _detect_decimal_separator(fiyat)
     market_check = inspect_market_date(fiyat, target_date)
     validate_market_date(market_check, allow_mismatch=allow_market_date_mismatch)
-    market_date_override = allow_market_date_mismatch and market_check.status != "match"
+    market_date_override = allow_market_date_mismatch and market_date_problem(market_check) is not None
 
     performans_map = {_normalize_key(row.get("ISIM", "")): row for row in performans if row.get("ISIM")}
     teknik_map = {_normalize_key(row.get("ISIM", "")): row for row in teknik if row.get("ISIM")}

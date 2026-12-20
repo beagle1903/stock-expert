@@ -1203,6 +1203,18 @@ class RoutineWebApiTests(unittest.TestCase):
         self.assertEqual(preview["marketDate"]["status"], "mismatch")
         self.assertEqual(preview["marketDate"]["date"], "2026-07-15")
         self.assertTrue(any("market date at 2026-07-15" in issue for issue in preview["blockingIssues"]))
+        # Nothing is excluded when the run is blocked.
+        self.assertFalse(any("last traded before" in w for w in preview["warnings"]))
+
+    def test_preview_blocks_an_unreadable_fiyat_csv(self) -> None:
+        self.write_inputs()
+        (self.data_dir / "fiyat.csv").write_bytes(b"\xff\xfe\x00bad")
+
+        preview = build_routine_preview(self.settings, "2026-07-14", today=date(2026, 7, 14))
+
+        self.assertFalse(preview["ready"])
+        self.assertEqual(preview["marketDate"]["status"], "unreadable")
+        self.assertTrue(any("could not be read" in issue for issue in preview["blockingIssues"]))
 
     def test_preview_without_zaman_warns_that_the_market_date_is_unverified(self) -> None:
         self.write_inputs()

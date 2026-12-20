@@ -4,7 +4,9 @@ import shutil
 import unittest
 import uuid
 from pathlib import Path
+from unittest.mock import patch
 
+from stock_expert import database
 from stock_expert.config import Settings
 from stock_expert.database import SCHEMA_VERSION, connect, init_db
 
@@ -78,6 +80,21 @@ class SnapshotMarketDateMigrationTests(unittest.TestCase):
         self.assertIsNone(row["market_date"])
         self.assertIsNone(row["skipped_stale_count"])
         self.assertIsNone(row["market_date_override"])
+
+    def test_a_failed_version_two_step_rolls_back_the_version_one_rebuild_too(self) -> None:
+        init_db(self.settings)
+        with connect(self.settings) as conn:
+            conn.execute("PRAGMA user_version = 0")
+
+        with patch.object(database, "_add_snapshot_market_date_columns", side_effect=RuntimeError("boom")):
+            with self.assertRaises(RuntimeError):
+                init_db(self.settings)
+
+        with connect(self.settings) as conn:
+            self.assertEqual(int(conn.execute("PRAGMA user_version").fetchone()[0]), 0)
+        init_db(self.settings)
+        with connect(self.settings) as conn:
+            self.assertEqual(int(conn.execute("PRAGMA user_version").fetchone()[0]), SCHEMA_VERSION)
 
 
 if __name__ == "__main__":

@@ -25,5 +25,5 @@ export function marketDateSummary(marketDate) {
   if (status === "unreadable") {
     return { status, date: null, label: "Not verified", detail: "fiyat.csv could not be read", attention: true };
   }
-  return { status: "unavailable", date: null, label: "Not verified", detail: "No Zaman values in fiyat.csv", attention: true };
+  return { status: "unavailable", date: null, label: "Not verified", detail: "No readable Zaman market date", attention: true };
 }

@@ -18,7 +18,7 @@ from urllib.parse import parse_qs, urlparse
 from stock_expert.benchmark import benchmark_session, benchmark_window_summary, evaluate_universe_guardrail
 from stock_expert.config import Settings, get_settings
 from stock_expert.constants import MIN_DAILY_WIN_RETURN
-from stock_expert.daily_csv import inspect_market_date_file, market_date_problem
+from stock_expert.daily_csv import inspect_market_date_file, market_date_consensus_problem, market_date_problem
 from stock_expert.database import (
     MAX_SNAPSHOT_MAPPING_FAILURES,
     connect,
@@ -1218,7 +1218,9 @@ def _preview_market_date(fiyat_path: Path, resolved: date) -> dict[str, Any]:
     try:
         check = inspect_market_date_file(fiyat_path, resolved)
     except (OSError, UnicodeDecodeError, csv.Error):
+        # The import would fail on the same file, so the run must not look ready.
         payload["status"] = "unreadable"
+        payload["blockingIssue"] = "fiyat.csv could not be read to check its Zaman market date."
         return payload
     payload.update(
         {
@@ -1230,7 +1232,7 @@ def _preview_market_date(fiyat_path: Path, resolved: date) -> dict[str, Any]:
             "zamanMissingCount": check.zaman_missing_count,
         }
     )
-    problem = market_date_problem(check)
+    problem = market_date_consensus_problem(check) or market_date_problem(check)
     if problem:
         # The Data & Runs launcher has no override; only the CLI flag gets past this.
         payload["blockingIssue"] = f"{problem} Refresh the CSVs for the resolved signal date before running."
@@ -1310,13 +1312,14 @@ def build_routine_preview(
     market_date = _preview_market_date(resolved_data_dir / "fiyat.csv", resolved)
     if market_date["blockingIssue"]:
         blocking_issues.append(market_date["blockingIssue"])
-    if market_date["status"] in {"unavailable", "unreadable"}:
+    fiyat_present = any(item["name"] == "fiyat.csv" and item["status"] != "missing" and item["status"] != "empty" for item in files)
+    if fiyat_present and market_date["status"] in {"unavailable", "unreadable"}:
         if newer_files:
             warnings.append(
                 "Some filesystem timestamps are newer than the signal date. Timestamps do not prove the market date inside the files."
             )
         warnings.append("fiyat.csv has no readable Zaman market date, so the market date contained in the CSV rows is unverified.")
-    if market_date["staleRowCount"]:
+    if market_date["status"] == "match" and market_date["staleRowCount"]:
         warnings.append(
             f"{market_date['staleRowCount']} fiyat.csv rows last traded before {market_date['date']}; "
             "the import excludes them from the snapshot."

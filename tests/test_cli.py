@@ -936,12 +936,15 @@ class CliRoutineEndToEndTests(unittest.TestCase):
         def tr(value: float) -> str:
             return f"{value:.2f}".replace(".", ",")
 
+        # After-close Zaman: the session the folder holds (day two and its refresh share it).
+        zaman = "09/06" if day_index == 0 else "10/06"
+
         for index, ticker in enumerate(self.TICKERS):
             name = f"Company {ticker}"
             change = (index - 4) * 1.1 + (2.0 if day_index and index % 3 == 0 else 0.0)
             last = self._last_price(ticker, day_index)
             tables["fiyat.csv"][1].append(
-                [name, ticker, tr(last), tr(last * 1.03), tr(last * 0.97), f"{tr(change)}%", f"{20 + index},5M", "18:09:44"]
+                [name, ticker, tr(last), tr(last * 1.03), tr(last * 0.97), f"{tr(change)}%", f"{20 + index},5M", zaman]
             )
             tables["performans.csv"][1].append([name, ticker, tr(change), tr(change * 1.5), tr(change * 3), "10,00", "20,00"])
             tables["teknik.csv"][1].append([name, ticker, "Al", "Güçlü Al" if index % 2 else "Al", "Nötr", "Al"])
@@ -994,7 +997,7 @@ class CliRoutineEndToEndTests(unittest.TestCase):
 
     def _set_zaman(self, folder: str, value: str) -> None:
         path = self.base_dir / folder / "fiyat.csv"
-        text = path.read_text(encoding="utf-8-sig").replace("18:09:44", value)
+        text = path.read_text(encoding="utf-8-sig").replace(",09/06", f",{value}")
         path.write_text(text, encoding="utf-8-sig")
 
     def test_routine_refuses_a_bundle_from_another_market_date_until_overridden(self) -> None:

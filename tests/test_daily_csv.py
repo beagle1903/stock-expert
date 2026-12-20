@@ -22,7 +22,10 @@ from stock_expert.daily_csv import (
     MIN_LIVE_SOURCE_ROWS,
     import_daily_csv_command,
     import_daily_csv_folder_command,
+    MarketDateCheck,
     inspect_market_date,
+    market_date_consensus_problem,
+    validate_market_date,
 )
 from stock_expert.database import (
     create_snapshot_run,
@@ -65,12 +68,21 @@ class MarketDateTests(unittest.TestCase):
         check = inspect_market_date(rows, date(2026, 12, 18))
         self.assertEqual(check.stale_rows, frozenset({2}))
 
-    def test_intraday_time_counts_as_the_requested_date(self) -> None:
+    def test_intraday_time_counts_as_the_capture_day(self) -> None:
         rows = [_fiyat("10:59:54", "A"), _fiyat("11:02", "B"), _fiyat("17/12", "C")]
-        check = inspect_market_date(rows, date(2026, 12, 18))
+        with patch("stock_expert.daily_csv._local_today", return_value=date(2026, 12, 18)):
+            check = inspect_market_date(rows, date(2026, 12, 18))
         self.assertEqual(check.market_date, date(2026, 12, 18))
         self.assertEqual(check.status, "match")
         self.assertEqual(check.stale_rows, frozenset({2}))
+
+    def test_intraday_file_does_not_pass_as_an_earlier_session(self) -> None:
+        # Monday's session: traded rows show times, untraded rows still show Friday.
+        rows = [_fiyat("11:02", "A"), _fiyat("11:05", "B"), _fiyat("12/12", "C")]
+        with patch("stock_expert.daily_csv._local_today", return_value=date(2026, 12, 14)):
+            check = inspect_market_date(rows, date(2026, 12, 12))
+        self.assertEqual(check.market_date, date(2026, 12, 14))
+        self.assertEqual(check.status, "mismatch")
 
     def test_missing_or_blank_zaman_is_unavailable_not_stale(self) -> None:
         rows = [{"ISIM": "A"}, _fiyat(""), _fiyat("n/a", "C")]
@@ -85,6 +97,22 @@ class MarketDateTests(unittest.TestCase):
         check = inspect_market_date(rows, date(2026, 12, 18))
         self.assertEqual(check.zaman_missing_count, 1)
         self.assertEqual(check.stale_count, 0)
+
+
+class MarketDateConsensusTests(unittest.TestCase):
+    def _check(self, modal: int, other: int) -> MarketDateCheck:
+        rows = [_fiyat("18/12", f"M{i}") for i in range(modal)] + [_fiyat("01/12", f"O{i}") for i in range(other)]
+        return inspect_market_date(rows, date(2026, 12, 18))
+
+    def test_live_size_bundle_without_date_consensus_is_refused_even_with_override(self) -> None:
+        check = self._check(300, 300)
+        self.assertIn("300/600", market_date_consensus_problem(check) or "")
+        with self.assertRaisesRegex(DailyCsvError, "partial or broken refresh"):
+            validate_market_date(check, allow_mismatch=True)
+
+    def test_consensus_floor_allows_normal_stale_share_and_small_bundles(self) -> None:
+        self.assertIsNone(market_date_consensus_problem(self._check(480, 120)))
+        self.assertIsNone(market_date_consensus_problem(self._check(2, 3)))
 
 
 class DailyCsvImportTests(unittest.TestCase):
@@ -152,7 +180,7 @@ class DailyCsvImportTests(unittest.TestCase):
             (
                 "fiyat.csv",
                 ["İsim", "Son", " Yüksek", " Düşük", "Fark", "Fark %", "Hac.", "Zaman"],
-                ["Adel", "46,10", "47,78", "44,60", "2,60", "5,98%", "11,48M", "18:09:44"],
+                ["Adel", "46,10", "47,78", "44,60", "2,60", "5,98%", "11,48M", "21/04"],
             ),
             (
                 "performans.csv",
@@ -288,6 +316,8 @@ class DailyCsvImportTests(unittest.TestCase):
         self.assertEqual(payload["rows_read"], 1)
         self.assertEqual(payload["market_date_status"], "unavailable")
         self.assertIsNone(row["market_date"])
+        flagged = json.loads(import_daily_csv_command(self.settings, "2026-04-21", allow_market_date_mismatch=True))
+        self.assertFalse(flagged["market_date_override"])
         self.assertEqual(row["skipped_stale_count"], 0)
 
     def test_live_size_bundle_without_zaman_needs_the_override(self) -> None:
@@ -336,7 +366,7 @@ class DailyCsvImportTests(unittest.TestCase):
         self._write_csv(
             "fiyat.csv",
             ["İsim", "Son", " Yüksek", " Düşük", "Fark", "Fark %", "Hac.", "Zaman"],
-            ["Adel", "32.60", "33.70", "31.78", "+0.02", "+0.06%", "5.76M", "10:59:54"],
+            ["Adel", "32.60", "33.70", "31.78", "+0.02", "+0.06%", "5.76M", "18/08"],
         )
         self._write_csv(
             "performans.csv",
@@ -456,8 +486,8 @@ class DailyCsvImportTests(unittest.TestCase):
             "fiyat.csv",
             ["İsim", "Son", " Yüksek", " Düşük", "Fark", "Fark %", "Hac.", "Zaman"],
             [
-                ["Adel", "46,10", "47,78", "44,60", "2,60", "5,98%", "11,48M", "18:09:44"],
-                ["Unknown Co", "10,00", "11,00", "9,00", "1,00", "1,00%", "1,00M", "18:09:44"],
+                ["Adel", "46,10", "47,78", "44,60", "2,60", "5,98%", "11,48M", "21/04"],
+                ["Unknown Co", "10,00", "11,00", "9,00", "1,00", "1,00%", "1,00M", "21/04"],
             ],
         )
         for name, extra in (
@@ -669,8 +699,8 @@ class DailyCsvImportTests(unittest.TestCase):
             "fiyat.csv",
             ["Kod", "İsim", "Son", " Yüksek", " Düşük", "Fark", "Fark %", "Hac.", "Zaman"],
             [
-                ["ADEL", "Adel", "46,10", "47,78", "44,60", "2,60", "5,98%", "11,48M", "18:09:44"],
-                ["ADEL", "Other Co", "10,00", "11,00", "9,00", "1,00", "1,00%", "1,00M", "18:09:44"],
+                ["ADEL", "Adel", "46,10", "47,78", "44,60", "2,60", "5,98%", "11,48M", "21/04"],
+                ["ADEL", "Other Co", "10,00", "11,00", "9,00", "1,00", "1,00%", "1,00M", "21/04"],
             ],
         )
         self._write_csv_rows(
@@ -715,8 +745,8 @@ class DailyCsvImportTests(unittest.TestCase):
             "fiyat.csv",
             ["Kod", "İsim", "Son", " Yüksek", " Düşük", "Fark", "Fark %", "Hac.", "Zaman"],
             [
-                ["ADEL", "Adel", "bad-price", "47,78", "44,60", "2,60", "5,98%", "11,48M", "18:09:44"],
-                ["ADEL", "Other Co", "10,00", "11,00", "9,00", "1,00", "1,00%", "1,00M", "18:09:44"],
+                ["ADEL", "Adel", "bad-price", "47,78", "44,60", "2,60", "5,98%", "11,48M", "21/04"],
+                ["ADEL", "Other Co", "10,00", "11,00", "9,00", "1,00", "1,00%", "1,00M", "21/04"],
             ],
         )
         self._write_csv_rows(
