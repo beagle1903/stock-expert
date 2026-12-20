@@ -11,6 +11,7 @@ import {
   XCircle,
 } from "@phosphor-icons/react";
 import { routineRepository } from "../data/routineRepository";
+import { marketDateSummary } from "../data/routineViewModel.mjs";
 import type { RoutinePreview, RoutineRunResult } from "../domain/routine";
 
 function localIsoDate() {
@@ -106,6 +107,8 @@ export function RoutineLauncher({ onComplete }: { onComplete?: () => void | Prom
     }
   };
 
+  const marketDate = marketDateSummary(preview?.marketDate);
+
   return (
     <section className="panel routine-launcher" aria-labelledby="routine-launcher-title">
       <div className="routine-launcher-heading">
@@ -149,6 +152,11 @@ export function RoutineLauncher({ onComplete }: { onComplete?: () => void | Prom
             <div><span>Signal data</span><strong>{displayDate(preview.resolvedSignalDate)}</strong><small>Resolved session</small></div>
             <ArrowRight size={18} aria-hidden="true" />
             <div><span>Target trade</span><strong>{displayDate(preview.targetTradeDate)}</strong><small>Next open session</small></div>
+            <div className={marketDate.attention ? "market-date-summary needs-attention" : "market-date-summary"}>
+              <span>CSV market date</span>
+              <strong>{marketDate.date ? displayDate(marketDate.date) : marketDate.label}</strong>
+              <small>{marketDate.detail}</small>
+            </div>
             <div className="policy-summary"><span>Policy</span><strong>{preview.marketContext.selection_policy.replaceAll("_", " ")}</strong><small>Repository calendar</small></div>
           </div>
 

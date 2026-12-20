@@ -1090,6 +1090,7 @@ button:focus-visible {
 
 .routine-route {
   display: flex;
+  flex-wrap: wrap;
   align-items: stretch;
   gap: 10px;
   padding: 18px 0;
@@ -1111,6 +1112,8 @@ button:focus-visible {
 .routine-route strong { font-size: 18px; font-weight: 600; text-transform: capitalize; }
 .routine-route small { color: var(--muted); }
 .routine-route .policy-summary { border-color: #3a536d; }
+.routine-route .market-date-summary.needs-attention { border-color: #75551f; }
+.routine-route .market-date-summary.needs-attention small { color: var(--amber); }
 
 .routine-file-grid {
   display: grid;

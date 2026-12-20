@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import hashlib
 import json
 import os
@@ -17,6 +18,7 @@ from urllib.parse import parse_qs, urlparse
 from stock_expert.benchmark import benchmark_session, benchmark_window_summary, evaluate_universe_guardrail
 from stock_expert.config import Settings, get_settings
 from stock_expert.constants import MIN_DAILY_WIN_RETURN
+from stock_expert.daily_csv import inspect_market_date_file, market_date_consensus_problem, market_date_problem
 from stock_expert.database import (
     MAX_SNAPSHOT_MAPPING_FAILURES,
     connect,
@@ -1200,6 +1202,43 @@ def _iso_local_timestamp(path: Path) -> tuple[str | None, date | None]:
     return modified.isoformat(timespec="minutes"), modified.date()
 
 
+def _preview_market_date(fiyat_path: Path, resolved: date) -> dict[str, Any]:
+    """The fiyat.csv Zaman market date as the import will judge it (read-only)."""
+    payload: dict[str, Any] = {
+        "status": "unavailable",
+        "date": None,
+        "modalRowCount": 0,
+        "datedRowCount": 0,
+        "staleRowCount": 0,
+        "zamanMissingCount": 0,
+        "blockingIssue": None,
+    }
+    if not fiyat_path.is_file() or fiyat_path.stat().st_size == 0:
+        return payload
+    try:
+        check = inspect_market_date_file(fiyat_path, resolved)
+    except (OSError, UnicodeDecodeError, csv.Error):
+        # The import would fail on the same file, so the run must not look ready.
+        payload["status"] = "unreadable"
+        payload["blockingIssue"] = "fiyat.csv could not be read to check its Zaman market date."
+        return payload
+    payload.update(
+        {
+            "status": check.status,
+            "date": check.market_date.isoformat() if check.market_date else None,
+            "modalRowCount": check.modal_row_count,
+            "datedRowCount": check.dated_row_count,
+            "staleRowCount": check.stale_count,
+            "zamanMissingCount": check.zaman_missing_count,
+        }
+    )
+    problem = market_date_consensus_problem(check) or market_date_problem(check)
+    if problem:
+        # The Data & Runs launcher has no override; only the CLI flag gets past this.
+        payload["blockingIssue"] = f"{problem} Refresh the CSVs for the resolved signal date before running."
+    return payload
+
+
 def build_routine_preview(
     settings: Settings,
     requested_signal_date: str,
@@ -1270,16 +1309,28 @@ def build_routine_preview(
             }
         )
 
-    if newer_files:
+    market_date = _preview_market_date(resolved_data_dir / "fiyat.csv", resolved)
+    if market_date["blockingIssue"]:
+        blocking_issues.append(market_date["blockingIssue"])
+    fiyat_present = any(item["name"] == "fiyat.csv" and item["status"] != "missing" and item["status"] != "empty" for item in files)
+    if fiyat_present and market_date["status"] in {"unavailable", "unreadable"}:
+        if newer_files:
+            warnings.append(
+                "Some filesystem timestamps are newer than the signal date. Timestamps do not prove the market date inside the files."
+            )
+        warnings.append("fiyat.csv has no readable Zaman market date, so the market date contained in the CSV rows is unverified.")
+    if market_date["status"] == "match" and market_date["staleRowCount"]:
         warnings.append(
-            "Some filesystem timestamps are newer than the signal date. Timestamps do not prove the market date inside the files."
+            f"{market_date['staleRowCount']} fiyat.csv rows last traded before {market_date['date']}; "
+            "the import excludes them from the snapshot."
         )
-    warnings.append("File presence and timestamps cannot verify the market date contained in the CSV rows.")
+    del market_date["blockingIssue"]
 
     token_payload = {
         "requested": requested.isoformat(),
         "resolved": resolved.isoformat(),
         "files": [(item["name"], item["status"], item["sizeBytes"], item["modifiedAt"]) for item in files],
+        "marketDate": market_date,
     }
     confirmation_token = hashlib.sha256(
         json.dumps(token_payload, sort_keys=True).encode("utf-8")
@@ -1293,6 +1344,7 @@ def build_routine_preview(
         "marketContext": market_context_for_dates(resolved, target),
         "calendarSource": "repository_confirmed",
         "files": files,
+        "marketDate": market_date,
         "ready": not blocking_issues,
         "blockingIssues": blocking_issues,
         "warnings": warnings,

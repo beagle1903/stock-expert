@@ -19,8 +19,13 @@ from stock_expert.daily_csv import (
     _parse_number,
     _resolve_ticker,
     _validate_live_ticker_coverage,
+    MIN_LIVE_SOURCE_ROWS,
     import_daily_csv_command,
     import_daily_csv_folder_command,
+    MarketDateCheck,
+    inspect_market_date,
+    market_date_consensus_problem,
+    validate_market_date,
 )
 from stock_expert.database import (
     create_snapshot_run,
@@ -30,6 +35,103 @@ from stock_expert.database import (
     upsert_market_snapshots,
 )
 from stock_expert.models import MarketSnapshot
+
+
+def _fiyat(zaman: str, name: str = "Adel") -> dict[str, str]:
+    return {"ISIM": name, "ZAMAN": zaman}
+
+
+class MarketDateTests(unittest.TestCase):
+    def test_modal_date_and_stale_rows(self) -> None:
+        rows = [_fiyat("18/12", f"Co {i}") for i in range(5)] + [_fiyat("17/12", "Old"), _fiyat("12/08", "Older")]
+        check = inspect_market_date(rows, date(2026, 12, 18))
+        self.assertEqual(check.market_date, date(2026, 12, 18))
+        self.assertEqual(check.status, "match")
+        self.assertEqual((check.modal_row_count, check.dated_row_count), (5, 7))
+        self.assertEqual(check.stale_rows, frozenset({5, 6}))
+
+    def test_year_boundary_resolves_last_year_rows(self) -> None:
+        # A 31/12 row imported on 2 January belongs to the previous year and is stale.
+        rows = [_fiyat("02/01", "A"), _fiyat("02/01", "B"), _fiyat("31/12", "C")]
+        check = inspect_market_date(rows, date(2027, 1, 2))
+        self.assertEqual(check.market_date, date(2027, 1, 2))
+        self.assertEqual(check.stale_rows, frozenset({2}))
+
+    def test_year_boundary_modal_date_is_last_year(self) -> None:
+        rows = [_fiyat("31/12", "A"), _fiyat("31/12", "B")]
+        check = inspect_market_date(rows, date(2027, 1, 4))
+        self.assertEqual(check.market_date, date(2026, 12, 31))
+        self.assertEqual(check.status, "mismatch")
+
+    def test_later_day_month_than_market_date_is_last_year_not_future(self) -> None:
+        rows = [_fiyat("18/12", "A"), _fiyat("18/12", "B"), _fiyat("27/12", "C")]
+        check = inspect_market_date(rows, date(2026, 12, 18))
+        self.assertEqual(check.stale_rows, frozenset({2}))
+
+    def test_intraday_time_counts_as_the_capture_day(self) -> None:
+        rows = [_fiyat("10:59:54", "A"), _fiyat("11:02", "B"), _fiyat("17/12", "C")]
+        with patch("stock_expert.daily_csv._local_today", return_value=date(2026, 12, 18)):
+            check = inspect_market_date(rows, date(2026, 12, 18))
+        self.assertEqual(check.market_date, date(2026, 12, 18))
+        self.assertEqual(check.status, "match")
+        self.assertEqual(check.stale_rows, frozenset({2}))
+
+    def test_intraday_file_does_not_pass_as_an_earlier_session(self) -> None:
+        # Monday's session: traded rows show times, untraded rows still show Friday.
+        rows = [_fiyat("11:02", "A"), _fiyat("11:05", "B"), _fiyat("12/12", "C")]
+        with patch("stock_expert.daily_csv._local_today", return_value=date(2026, 12, 14)):
+            check = inspect_market_date(rows, date(2026, 12, 12))
+        self.assertEqual(check.market_date, date(2026, 12, 14))
+        self.assertEqual(check.status, "mismatch")
+
+    def test_missing_or_blank_zaman_is_unavailable_not_stale(self) -> None:
+        rows = [{"ISIM": "A"}, _fiyat(""), _fiyat("n/a", "C")]
+        check = inspect_market_date(rows, date(2026, 12, 18))
+        self.assertIsNone(check.market_date)
+        self.assertEqual(check.status, "unavailable")
+        self.assertEqual(check.zaman_missing_count, 3)
+        self.assertEqual(check.stale_count, 0)
+
+    def test_blank_rows_are_kept_and_non_equity_rows_are_not_counted_stale(self) -> None:
+        rows = [_fiyat("18/12", "A"), _fiyat("18/12", "B"), _fiyat("", "C"), _fiyat("01/12", "Ak Portföy Yönetimi GYF")]
+        check = inspect_market_date(rows, date(2026, 12, 18))
+        self.assertEqual(check.zaman_missing_count, 1)
+        self.assertEqual(check.stale_count, 0)
+
+
+class MarketDateNewerRowTests(unittest.TestCase):
+    def test_intraday_rows_newer_than_an_older_modal_date_are_refused_even_with_override(self) -> None:
+        # Monday: mostly Friday dates, a minority already trading Monday.
+        rows = [_fiyat("18/12", f"F{i}") for i in range(10)] + [_fiyat("10:05", "M")]
+        with patch("stock_expert.daily_csv._local_today", return_value=date(2026, 12, 21)):
+            check = inspect_market_date(rows, date(2026, 12, 18))
+        self.assertEqual(check.market_date, date(2026, 12, 18))
+        self.assertEqual(check.newer_row_count, 1)
+        with self.assertRaisesRegex(DailyCsvError, "future data"):
+            validate_market_date(check, allow_mismatch=True)
+
+    def test_intraday_rows_on_the_market_date_are_not_newer(self) -> None:
+        rows = [_fiyat("10:05", "A"), _fiyat("10:06", "B"), _fiyat("17/12", "C")]
+        with patch("stock_expert.daily_csv._local_today", return_value=date(2026, 12, 18)):
+            check = inspect_market_date(rows, date(2026, 12, 18))
+        self.assertEqual(check.newer_row_count, 0)
+        self.assertIsNone(market_date_consensus_problem(check))
+
+
+class MarketDateConsensusTests(unittest.TestCase):
+    def _check(self, modal: int, other: int) -> MarketDateCheck:
+        rows = [_fiyat("18/12", f"M{i}") for i in range(modal)] + [_fiyat("01/12", f"O{i}") for i in range(other)]
+        return inspect_market_date(rows, date(2026, 12, 18))
+
+    def test_live_size_bundle_without_date_consensus_is_refused_even_with_override(self) -> None:
+        check = self._check(300, 300)
+        self.assertIn("300/600", market_date_consensus_problem(check) or "")
+        with self.assertRaisesRegex(DailyCsvError, "partial or broken refresh"):
+            validate_market_date(check, allow_mismatch=True)
+
+    def test_consensus_floor_allows_normal_stale_share_and_small_bundles(self) -> None:
+        self.assertIsNone(market_date_consensus_problem(self._check(480, 120)))
+        self.assertIsNone(market_date_consensus_problem(self._check(2, 3)))
 
 
 class DailyCsvImportTests(unittest.TestCase):
@@ -97,7 +199,7 @@ class DailyCsvImportTests(unittest.TestCase):
             (
                 "fiyat.csv",
                 ["İsim", "Son", " Yüksek", " Düşük", "Fark", "Fark %", "Hac.", "Zaman"],
-                ["Adel", "46,10", "47,78", "44,60", "2,60", "5,98%", "11,48M", "18:09:44"],
+                ["Adel", "46,10", "47,78", "44,60", "2,60", "5,98%", "11,48M", "21/04"],
             ),
             (
                 "performans.csv",
@@ -141,6 +243,127 @@ class DailyCsvImportTests(unittest.TestCase):
             ).fetchall()
         return [row[0] for row in rows]
 
+    def _write_dated_bundle(self, zaman_by_name: dict[str, str]) -> None:
+        """One mapped row per name (source symbol = name) with the given Zaman values."""
+        names = list(zaman_by_name)
+        self._write_csv_rows(
+            "fiyat.csv",
+            ["Kod", "İsim", "Son", " Yüksek", " Düşük", "Fark", "Fark %", "Hac.", "Zaman"],
+            [[n, n, "10,00", "11,00", "9,00", "1,00", "1,00%", "1,00M", zaman_by_name[n]] for n in names],
+        )
+        self._write_csv_rows(
+            "performans.csv",
+            ["Kod", "İsim", "Günlük", "Haftalık", " 1 Aylık", "YTD", "1 Yıllık", "3 Yıllık"],
+            [[n, n, "1,00", "1,00", "1,00", "1,00", "1,00", "1,00"] for n in names],
+        )
+        self._write_csv_rows(
+            "teknik.csv",
+            ["Kod", "İsim", "Saatlik", "Günlük", "Haftalık", "Aylık"],
+            [[n, n, "Al", "Al", "Al", "Al"] for n in names],
+        )
+        self._write_csv_rows(
+            "temel.csv",
+            ["Kod", "İsim", "Ortalama Hacim (3Ay)", "Piyasa değeri", "Gelir", "Fiyat / Kazanç Oranı", "Beta"],
+            [[n, n, "1,00M", "1,00Mlr", "1,00B", "10,00", "1,00"] for n in names],
+        )
+
+    def _snapshot_count(self) -> int:
+        with closing(sqlite3.connect(self.settings.db_path)) as conn:
+            return int(conn.execute("SELECT COUNT(*) FROM snapshot_runs").fetchone()[0])
+
+    def test_market_date_mismatch_is_rejected_before_any_write(self) -> None:
+        self._write_dated_bundle({"AAA": "13/11", "BBB": "13/11", "CCC": "12/11"})
+
+        with self.assertRaisesRegex(DailyCsvError, "market date at 2026-11-13.*signal date is 2026-11-07"):
+            import_daily_csv_command(self.settings, "2026-11-07")
+
+        self.assertEqual(self._snapshot_count(), 0)
+
+    def test_market_date_override_stores_the_bundle_and_records_it(self) -> None:
+        self._write_dated_bundle({"AAA": "13/11", "BBB": "13/11", "CCC": "12/11"})
+
+        payload = json.loads(
+            import_daily_csv_command(self.settings, "2026-11-07", allow_market_date_mismatch=True)
+        )
+        row = self._snapshot_row(payload["snapshot_id"])
+
+        self.assertEqual(payload["market_date"], "2026-11-13")
+        self.assertEqual(payload["market_date_status"], "mismatch")
+        self.assertTrue(payload["market_date_override"])
+        self.assertEqual(row["market_date"], "2026-11-13")
+        self.assertEqual(row["market_date_override"], 1)
+        self.assertEqual(row["skipped_stale_count"], 1)
+
+    def test_stale_rows_are_dropped_and_counted(self) -> None:
+        self._write_dated_bundle({"AAA": "13/11", "BBB": "13/11", "CCC": "12/08"})
+
+        payload = json.loads(import_daily_csv_command(self.settings, "2026-11-13"))
+        snapshots = get_market_snapshots_for_date(self.settings, date(2026, 11, 13))
+        row = self._snapshot_row(payload["snapshot_id"])
+
+        self.assertEqual(sorted(s.ticker for s in snapshots), ["AAA", "BBB"])
+        self.assertEqual(payload["rows_read"], 2)
+        self.assertEqual(payload["skipped_stale_count"], 1)
+        self.assertEqual(payload["market_date_status"], "match")
+        self.assertFalse(payload["market_date_override"])
+        self.assertEqual(payload["ticker_coverage"], 1.0)
+        self.assertEqual((row["market_date"], row["skipped_stale_count"], row["market_date_override"]), ("2026-11-13", 1, 0))
+        with closing(sqlite3.connect(self.settings.db_path)) as conn:
+            priced = {r[0] for r in conn.execute("SELECT ticker FROM stocks WHERE snapshot_id = ?", (payload["snapshot_id"],))}
+        self.assertEqual(priced, {"AAA", "BBB"})
+
+    def test_year_boundary_row_is_stale_on_january_import(self) -> None:
+        self._write_dated_bundle({"AAA": "04/01", "BBB": "04/01", "CCC": "31/12"})
+
+        payload = json.loads(import_daily_csv_command(self.settings, "2027-01-04"))
+
+        self.assertEqual(payload["market_date"], "2027-01-04")
+        self.assertEqual(payload["skipped_stale_count"], 1)
+        self.assertEqual(payload["rows_read"], 2)
+
+    def test_missing_zaman_column_on_small_bundle_imports_without_check(self) -> None:
+        self._write_minimal_csv_set("2,10B", "12,77")
+        self._write_csv_rows(
+            "fiyat.csv",
+            ["İsim", "Son", " Yüksek", " Düşük", "Fark", "Fark %", "Hac."],
+            [["Adel", "46,10", "47,78", "44,60", "2,60", "5,98%", "11,48M"]],
+        )
+
+        payload = json.loads(import_daily_csv_command(self.settings, "2026-04-21"))
+        row = self._snapshot_row(payload["snapshot_id"])
+
+        self.assertEqual(payload["rows_read"], 1)
+        self.assertEqual(payload["market_date_status"], "unavailable")
+        self.assertIsNone(row["market_date"])
+        flagged = json.loads(import_daily_csv_command(self.settings, "2026-04-21", allow_market_date_mismatch=True))
+        self.assertFalse(flagged["market_date_override"])
+        self.assertEqual(row["skipped_stale_count"], 0)
+
+    def test_live_size_bundle_without_zaman_needs_the_override(self) -> None:
+        names = [f"C{i:03d}" for i in range(MIN_LIVE_SOURCE_ROWS)]
+        self._write_dated_bundle({name: "" for name in names})
+
+        with self.assertRaisesRegex(DailyCsvError, "no readable Zaman values"):
+            import_daily_csv_command(self.settings, "2026-11-13")
+        self.assertEqual(self._snapshot_count(), 0)
+
+        payload = json.loads(import_daily_csv_command(self.settings, "2026-11-13", allow_market_date_mismatch=True))
+        self.assertEqual(payload["zaman_missing_count"], MIN_LIVE_SOURCE_ROWS)
+        self.assertTrue(payload["market_date_override"])
+
+    def test_folder_import_checks_zaman_against_previous_session(self) -> None:
+        folder = self.settings.base_dir / "data" / "20261116"
+        folder.mkdir(parents=True)
+        original = self.settings.data_dir
+        self._write_dated_bundle({"AAA": "13/11", "BBB": "13/11"})
+        for name in ("fiyat.csv", "performans.csv", "teknik.csv", "temel.csv"):
+            (original / name).rename(folder / name)
+
+        payload = json.loads(import_daily_csv_folder_command(self.settings, "data/20261116"))
+
+        self.assertEqual(payload["snapshot_date"], "2026-11-13")
+        self.assertEqual(payload["market_date_status"], "match")
+
     def test_imports_revenue_and_pe_ratio(self) -> None:
         self._write_minimal_csv_set("2,10B", "12,77")
         payload = json.loads(import_daily_csv_command(self.settings, "2026-04-21"))
@@ -162,7 +385,7 @@ class DailyCsvImportTests(unittest.TestCase):
         self._write_csv(
             "fiyat.csv",
             ["İsim", "Son", " Yüksek", " Düşük", "Fark", "Fark %", "Hac.", "Zaman"],
-            ["Adel", "32.60", "33.70", "31.78", "+0.02", "+0.06%", "5.76M", "10:59:54"],
+            ["Adel", "32.60", "33.70", "31.78", "+0.02", "+0.06%", "5.76M", "18/08"],
         )
         self._write_csv(
             "performans.csv",
@@ -282,8 +505,8 @@ class DailyCsvImportTests(unittest.TestCase):
             "fiyat.csv",
             ["İsim", "Son", " Yüksek", " Düşük", "Fark", "Fark %", "Hac.", "Zaman"],
             [
-                ["Adel", "46,10", "47,78", "44,60", "2,60", "5,98%", "11,48M", "18:09:44"],
-                ["Unknown Co", "10,00", "11,00", "9,00", "1,00", "1,00%", "1,00M", "18:09:44"],
+                ["Adel", "46,10", "47,78", "44,60", "2,60", "5,98%", "11,48M", "21/04"],
+                ["Unknown Co", "10,00", "11,00", "9,00", "1,00", "1,00%", "1,00M", "21/04"],
             ],
         )
         for name, extra in (
@@ -376,6 +599,7 @@ class DailyCsvImportTests(unittest.TestCase):
             settings=self.settings,
             snapshot_date="2026-05-26",
             data_dir="data/20260601",
+            allow_market_date_mismatch=False,
         )
         self.assertEqual(payload["target_trade_date"], "2026-06-01")
 
@@ -398,6 +622,7 @@ class DailyCsvImportTests(unittest.TestCase):
                     settings=self.settings,
                     snapshot_date=snapshot_date,
                     data_dir=folder,
+                    allow_market_date_mismatch=False,
                 )
                 self.assertEqual(payload["target_trade_date"], target_trade_date)
 
@@ -493,8 +718,8 @@ class DailyCsvImportTests(unittest.TestCase):
             "fiyat.csv",
             ["Kod", "İsim", "Son", " Yüksek", " Düşük", "Fark", "Fark %", "Hac.", "Zaman"],
             [
-                ["ADEL", "Adel", "46,10", "47,78", "44,60", "2,60", "5,98%", "11,48M", "18:09:44"],
-                ["ADEL", "Other Co", "10,00", "11,00", "9,00", "1,00", "1,00%", "1,00M", "18:09:44"],
+                ["ADEL", "Adel", "46,10", "47,78", "44,60", "2,60", "5,98%", "11,48M", "21/04"],
+                ["ADEL", "Other Co", "10,00", "11,00", "9,00", "1,00", "1,00%", "1,00M", "21/04"],
             ],
         )
         self._write_csv_rows(
@@ -539,8 +764,8 @@ class DailyCsvImportTests(unittest.TestCase):
             "fiyat.csv",
             ["Kod", "İsim", "Son", " Yüksek", " Düşük", "Fark", "Fark %", "Hac.", "Zaman"],
             [
-                ["ADEL", "Adel", "bad-price", "47,78", "44,60", "2,60", "5,98%", "11,48M", "18:09:44"],
-                ["ADEL", "Other Co", "10,00", "11,00", "9,00", "1,00", "1,00%", "1,00M", "18:09:44"],
+                ["ADEL", "Adel", "bad-price", "47,78", "44,60", "2,60", "5,98%", "11,48M", "21/04"],
+                ["ADEL", "Other Co", "10,00", "11,00", "9,00", "1,00", "1,00%", "1,00M", "21/04"],
             ],
         )
         self._write_csv_rows(

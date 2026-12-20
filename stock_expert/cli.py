@@ -38,6 +38,17 @@ from stock_expert.trading_calendar import (
 from stock_expert.yahoo import download_ohlcv_command, import_ohlcv_excel_command
 
 
+def _add_market_date_override(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--allow-market-date-mismatch",
+        action="store_true",
+        help=(
+            "Store the bundle even when the fiyat.csv Zaman market date differs from the signal date "
+            "or cannot be read; use only after checking the date by hand (recorded in provenance)"
+        ),
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="stocks", description="BIST intraday stock advisor MVP")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -103,6 +114,7 @@ def build_parser() -> argparse.ArgumentParser:
     csv_parser = subparsers.add_parser("import-daily-csv", help="Import daily snapshot CSV files from the data folder")
     csv_parser.add_argument("--date", dest="as_of", required=True, help="Snapshot date in YYYY-MM-DD format")
     csv_parser.add_argument("--data-dir", default="data", help="Directory containing fiyat/performans/teknik/temel csv files")
+    _add_market_date_override(csv_parser)
     refresh_parser = subparsers.add_parser(
         "refresh-investing-csvs",
         help="Refresh the four live CSV files from the rendered Investing.com Türkiye stock tables",
@@ -129,6 +141,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     folder_parser = subparsers.add_parser("import-daily-folder", help="Import a dated folder containing the four daily CSV files")
     folder_parser.add_argument("--folder", required=True, help="Folder path relative to the project root, e.g. data/20260408")
+    _add_market_date_override(folder_parser)
     routine_parser = subparsers.add_parser(
         "routine",
         help="Import live CSV files, summarize market, run persisted picks/review, and report diagnostics",
@@ -143,6 +156,7 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     routine_parser.add_argument("--data-dir", default="data", help="Directory containing the four live csv files")
+    _add_market_date_override(routine_parser)
     coverage_parser = subparsers.add_parser(
         "coverage",
         help="Read-only report of missing sessions, unreviewed baskets, and non-session snapshots",
@@ -237,7 +251,14 @@ def main() -> int:
         return 0
     if args.command == "import-daily-csv":
         try:
-            print(import_daily_csv_command(settings=settings, snapshot_date=args.as_of, data_dir=args.data_dir))
+            print(
+                import_daily_csv_command(
+                    settings=settings,
+                    snapshot_date=args.as_of,
+                    data_dir=args.data_dir,
+                    allow_market_date_mismatch=args.allow_market_date_mismatch,
+                )
+            )
         except DailyCsvError as exc:
             print(f"import-daily-csv: {exc}", file=sys.stderr)
             return 1
@@ -261,7 +282,13 @@ def main() -> int:
         return 0
     if args.command == "import-daily-folder":
         try:
-            print(import_daily_csv_folder_command(settings=settings, folder=args.folder))
+            print(
+                import_daily_csv_folder_command(
+                    settings=settings,
+                    folder=args.folder,
+                    allow_market_date_mismatch=args.allow_market_date_mismatch,
+                )
+            )
         except DailyCsvError as exc:
             print(f"import-daily-folder: {exc}", file=sys.stderr)
             return 1
@@ -308,6 +335,7 @@ def main() -> int:
                     settings=settings,
                     snapshot_date=as_of.isoformat(),
                     data_dir=args.data_dir,
+                    allow_market_date_mismatch=args.allow_market_date_mismatch,
                 )
             )
         except DailyCsvError as exc:

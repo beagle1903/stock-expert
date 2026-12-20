@@ -8,6 +8,18 @@ export interface RoutineInputFile {
   status: RoutineFileStatus;
 }
 
+export type RoutineMarketDateStatus = "match" | "mismatch" | "unavailable" | "unreadable";
+
+/** What fiyat.csv's Zaman column says about the bundle's market date. */
+export interface RoutineMarketDate {
+  status: RoutineMarketDateStatus;
+  date: string | null;
+  modalRowCount: number;
+  datedRowCount: number;
+  staleRowCount: number;
+  zamanMissingCount: number;
+}
+
 export interface RoutineMarketContext {
   tags: Array<{ date: string; tag: string }>;
   selection_policy: string;
@@ -22,6 +34,7 @@ export interface RoutinePreview {
   marketContext: RoutineMarketContext;
   calendarSource: "repository_confirmed";
   files: RoutineInputFile[];
+  marketDate: RoutineMarketDate;
   ready: boolean;
   blockingIssues: string[];
   warnings: string[];
