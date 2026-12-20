@@ -10,7 +10,7 @@ import shutil
 import sqlite3
 import unittest
 import uuid
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from stock_expert.config import Settings
@@ -282,6 +282,26 @@ class IntradayYahooTests(OpenCloseReviewTestCase):
         rows = self._open_close_rows(settings)
         self.assertEqual([(row["ticker"], row["return_pct"]) for row in rows], [(ticker, 0.01)])
         self.assertNotEqual(rows[0]["source_snapshot_id"], partial_id)
+
+
+    def test_a_download_started_before_the_close_is_never_captured(self) -> None:
+        settings = self._settings("started_early")
+        self._seed(settings)
+        self._review_flow(settings)
+        ticker = load_review_by_id(settings, 1)["outcomes"][0]["ticker"]
+        # Fetched at 15:00 UTC, stored as one batch later: stamped with the fetch start.
+        early = datetime(TRADE_DATE.year, TRADE_DATE.month, TRADE_DATE.day, 15, 0, tzinfo=UTC)
+        persist_yahoo_prices(settings, [(ticker, TRADE_DATE, 10.0, 10.3, 1.0)], fetched_at=early)
+        self.assertEqual(self._open_close_rows(settings), [])
+        with connect(settings) as conn:
+            stamped = conn.execute(
+                "SELECT imported_at FROM snapshot_runs WHERE source_label = 'yahoo_ohlcv'"
+            ).fetchone()[0]
+        self.assertEqual(stamped, f"{TRADE_DATE} 15:00:00")
+
+        after = early + timedelta(hours=1)
+        persist_yahoo_prices(settings, [(ticker, TRADE_DATE, 10.0, 10.1, 1.0)], fetched_at=after)
+        self.assertEqual([row["return_pct"] for row in self._open_close_rows(settings)], [0.01])
 
 
 class LateFillTests(OpenCloseReviewTestCase):

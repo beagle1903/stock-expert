@@ -944,8 +944,18 @@ def persist_yahoo_prices(
     settings: Settings,
     rows: Iterable[tuple[str, date, float, float, float]],
     source_dir: str = "data/yahoo_ohlcv.csv",
+    fetched_at: datetime | None = None,
 ) -> dict[date, int]:
+    """Store Yahoo bars as source-owned yahoo_ohlcv runs.
+
+    ``fetched_at`` (UTC) is when the download started; when given it becomes the
+    runs' ``imported_at``, so the open-to-close after-close gate (#50) sees the
+    earliest moment any bar in the batch was retrieved, not the batch's save time.
+    """
     raw_rows = list(rows)
+    imported_at = (
+        fetched_at.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S") if fetched_at is not None else None
+    )
     if not raw_rows:
         return {}
     snapshot_ids: dict[date, int] = {}
@@ -955,10 +965,10 @@ def persist_yahoo_prices(
             if day not in snapshot_ids:
                 cursor = conn.execute(
                     """
-                    INSERT INTO snapshot_runs (snapshot_date, source_label, source_dir)
-                    VALUES (?, ?, ?)
+                    INSERT INTO snapshot_runs (snapshot_date, source_label, source_dir, imported_at)
+                    VALUES (?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP))
                     """,
-                    (day.isoformat(), YAHOO_OHLCV_SOURCE, source_dir),
+                    (day.isoformat(), YAHOO_OHLCV_SOURCE, source_dir, imported_at),
                 )
                 snapshot_ids[day] = int(cursor.lastrowid)
             normalized.append((snapshot_ids[day], ticker, day.isoformat(), open_p, close_p, volume))
