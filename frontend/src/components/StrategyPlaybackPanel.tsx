@@ -1,5 +1,7 @@
 import { ArrowRight, SpinnerGap } from "@phosphor-icons/react";
+import { openCloseSummaryDisplay, pickOpenCloseDisplay } from "../data/openCloseViewModel.mjs";
 import { playbackNotices } from "../data/strategyPlaybackViewModel.mjs";
+import type { OpenCloseSummary } from "../domain/openClose";
 import type { StrategyPlayback } from "../domain/strategyPlayback";
 import { displayDate, fixed, label, percent, ratioPercent, valueTone } from "../format";
 
@@ -56,17 +58,21 @@ export function StrategyPlaybackPanel({ playback, loading }: {
       ) : (
         <div className="table-scroll">
           <table className="evidence-table playback-table">
-            <thead><tr><th>Pick</th><th>Candidate</th><th>Bucket</th><th>Score</th><th>Outcome</th></tr></thead>
+            <thead><tr><th>Pick</th><th>Candidate</th><th>Bucket</th><th>Score</th><th>Outcome</th><th>Open to close (Yahoo) · gap</th></tr></thead>
             <tbody>
-              {playback.basket.picks.map((pick) => (
+              {playback.basket.picks.map((pick) => {
+                const secondary = pickOpenCloseDisplay(pick.openToClose);
+                return (
                 <tr key={pick.ticker}>
                   <td><strong>{pick.ticker}</strong>{pick.signals && <small>mom {fixed(pick.signals.momentum)} · vol {fixed(pick.signals.volume)} · penalty {fixed(pick.signals.setupPenalty)}</small>}</td>
                   <td>{pick.candidateRank === null ? "—" : `#${pick.candidateRank}`}</td>
                   <td>{pick.selectionBucket ? label(pick.selectionBucket) : "—"}</td>
                   <td>{fixed(pick.score)}</td>
                   <td className={valueTone(pick.outcome.returnPct)}>{percent(pick.outcome.returnPct)} <small>{pick.outcome.won ? "win" : "loss"}</small></td>
+                  <td className={secondary.tone}>{secondary.text}{secondary.captured && <small> gap {secondary.gapText}</small>}</td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -78,10 +84,19 @@ export function StrategyPlaybackPanel({ playback, loading }: {
       {playback.pilotComparison.arms.length > 0 ? (
         <div className="playback-arm-grid">
           {playback.pilotComparison.arms.map((arm) => (
-            <div key={arm.strategy}><span>{label(arm.strategy)}</span><strong className={valueTone(arm.averageReturn)}>{percent(arm.averageReturn)}</strong><small>{arm.wins}/{arm.evaluatedCount} wins · {arm.isComplete ? "complete" : "incomplete"}</small></div>
+            <div key={arm.strategy}><span>{label(arm.strategy)}</span><strong className={valueTone(arm.averageReturn)}>{percent(arm.averageReturn)}</strong><small>{arm.wins}/{arm.evaluatedCount} wins · {arm.isComplete ? "complete" : "incomplete"}</small><OpenCloseArmNote summary={arm.openToClose} /></div>
           ))}
         </div>
       ) : <p className="evidence-empty-inline">This signal snapshot has no stored paired pilot session.</p>}
     </section>
+  );
+}
+
+function OpenCloseArmNote({ summary }: { summary: OpenCloseSummary | undefined }) {
+  const secondary = openCloseSummaryDisplay(summary);
+  return (
+    <small className={`open-close-inline ${secondary.tone}`} title={secondary.detail}>
+      Open to close (Yahoo) {secondary.text}{secondary.captured && ` · gap ${secondary.gapText}`}
+    </small>
   );
 }

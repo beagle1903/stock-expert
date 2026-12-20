@@ -52,7 +52,7 @@ class SnapshotMarketDateMigrationTests(unittest.TestCase):
         self.assertTrue({"market_date", "skipped_stale_count", "market_date_override"} <= self._columns())
         with connect(self.settings) as conn:
             self.assertEqual(int(conn.execute("PRAGMA user_version").fetchone()[0]), SCHEMA_VERSION)
-        self.assertEqual(SCHEMA_VERSION, 2)
+        self.assertGreaterEqual(SCHEMA_VERSION, 2)
 
     def test_version_one_database_gains_columns_and_keeps_old_snapshots_not_captured(self) -> None:
         init_db(self.settings)

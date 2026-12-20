@@ -568,8 +568,44 @@ def _ensure_review_integrity(conn: sqlite3.Connection) -> None:
 
 
 # PRAGMA user_version: 1 = candidate_outcomes rebuilt with an owning review (#51);
-# 2 = snapshot_runs records the Zaman market date and stale-row count (#46).
-SCHEMA_VERSION = 2
+# 2 = snapshot_runs records the Zaman market date and stale-row count (#46);
+# 3 = open_close_returns, the secondary Yahoo open-to-close evidence (#50).
+SCHEMA_VERSION = 3
+
+# Secondary, source-labeled open-to-close return per (review date, ticker) for
+# reviewed picks and both bucketed-default pilot arms (#50). Kept apart from every
+# primary figure (review_pick_results, strategy_pilot_picks, candidate_outcomes):
+# nothing in ranking, selection, pilot decisions, or primary review returns reads
+# it. Rows are insert-once; a missing row is reported as not_captured.
+_OPEN_CLOSE_RETURNS_STATEMENTS = (
+    f"""
+    CREATE TABLE IF NOT EXISTS open_close_returns (
+        review_date TEXT NOT NULL,
+        ticker TEXT NOT NULL,
+        source_label TEXT NOT NULL CHECK (source_label = '{YAHOO_OHLCV_SOURCE}'),
+        source_snapshot_id INTEGER NOT NULL REFERENCES snapshot_runs(id),
+        open_price REAL NOT NULL CHECK (open_price > 0),
+        close_price REAL NOT NULL CHECK (close_price > 0),
+        return_pct REAL NOT NULL,
+        captured_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY (review_date, ticker)
+    )
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS open_close_returns_immutable
+    BEFORE UPDATE ON open_close_returns
+    BEGIN
+        SELECT RAISE(ABORT, 'open_close_returns rows are immutable evidence');
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS open_close_returns_no_delete
+    BEFORE DELETE ON open_close_returns
+    BEGIN
+        SELECT RAISE(ABORT, 'open_close_returns rows are immutable evidence');
+    END
+    """,
+)
 
 # Columns added by user_version 2. Existing snapshots keep NULL: not captured.
 _SNAPSHOT_MARKET_DATE_COLUMNS = {
@@ -603,6 +639,8 @@ def _apply_versioned_migrations(conn: sqlite3.Connection) -> None:
             _check_candidate_outcome_foreign_keys(conn)
         if version < 2:
             _add_snapshot_market_date_columns(conn)
+        if version < 3:
+            _create_open_close_returns(conn)
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         conn.execute("COMMIT")
     except BaseException:
@@ -615,6 +653,12 @@ def _add_snapshot_market_date_columns(conn: sqlite3.Connection) -> None:
     for name, definition in _SNAPSHOT_MARKET_DATE_COLUMNS.items():
         if not _has_column(conn, "snapshot_runs", name):
             conn.execute(f"ALTER TABLE snapshot_runs ADD COLUMN {name} {definition}")
+
+
+def _create_open_close_returns(conn: sqlite3.Connection) -> None:
+    # Statement by statement: executescript would commit the migration transaction.
+    for statement in _OPEN_CLOSE_RETURNS_STATEMENTS:
+        conn.execute(statement)
 
 
 def _candidate_outcomes_table_sql() -> str:
@@ -919,7 +963,68 @@ def persist_yahoo_prices(
                 snapshot_ids[day] = int(cursor.lastrowid)
             normalized.append((snapshot_ids[day], ticker, day.isoformat(), open_p, close_p, volume))
         _upsert_prices_conn(conn, normalized)
+        # Late fill (#50): Yahoo bars that arrive after a review add the missing
+        # secondary rows for already-reviewed picks; primary results are untouched.
+        for day in snapshot_ids:
+            _capture_open_close_returns_conn(conn, day)
     return snapshot_ids
+
+
+def capture_open_close_returns(settings: Settings, review_date: date) -> int:
+    with connect(settings) as conn:
+        return _capture_open_close_returns_conn(conn, review_date)
+
+
+def _capture_open_close_returns_conn(conn: sqlite3.Connection, review_date: date) -> int:
+    """Record the secondary Yahoo open-to-close return for one review date (#50).
+
+    Targets only tickers already reviewed on ``review_date``: operational review
+    picks and both bucketed-default pilot arms (not LLM shadow pilots). Reads
+    only the ``yahoo_ohlcv`` bar dated ``review_date`` itself (newest such run per
+    ticker), so no later bar can leak in. Insert-once: an existing row is never
+    replaced, and nothing here touches a primary figure. Returns rows added.
+    """
+    day = review_date.isoformat()
+    cursor = conn.execute(
+        f"""
+        INSERT OR IGNORE INTO open_close_returns (
+            review_date, ticker, source_label, source_snapshot_id,
+            open_price, close_price, return_pct
+        )
+        SELECT s.date, s.ticker, r.source_label, s.snapshot_id, s.open_price, s.close_price,
+               ROUND((s.close_price - s.open_price) / s.open_price, 6)
+        FROM stocks AS s
+        JOIN snapshot_runs AS r ON r.id = s.snapshot_id
+        WHERE r.source_label = '{YAHOO_OHLCV_SOURCE}'
+          AND r.snapshot_date = :day
+          AND s.date = :day
+          AND s.open_price > 0
+          AND s.close_price > 0
+          AND s.snapshot_id = (
+              SELECT MAX(s2.snapshot_id)
+              FROM stocks AS s2
+              JOIN snapshot_runs AS r2 ON r2.id = s2.snapshot_id
+              WHERE r2.source_label = '{YAHOO_OHLCV_SOURCE}'
+                AND r2.snapshot_date = :day
+                AND s2.date = :day
+                AND s2.ticker = s.ticker
+                AND s2.open_price > 0
+                AND s2.close_price > 0
+          )
+          AND s.ticker IN (
+              SELECT result.ticker
+              FROM review_pick_results AS result
+              JOIN review_runs AS review ON review.id = result.review_run_id
+              WHERE review.review_date = :day
+              UNION
+              SELECT pilot.ticker
+              FROM strategy_pilot_picks AS pilot
+              WHERE pilot.pilot_name = :pilot AND pilot.review_date = :day
+          )
+        """,
+        {"day": day, "pilot": PILOT_NAME},
+    )
+    return int(cursor.rowcount or 0)
 
 
 def _upsert_prices_conn(conn: sqlite3.Connection, rows: Iterable[tuple]) -> None:
@@ -1748,6 +1853,8 @@ def persist_review_bundle(
                 review_date=review_date,
                 target_prices=pilot_target_prices,
             )
+        # Secondary evidence only (#50): written after every primary figure.
+        _capture_open_close_returns_conn(conn, review_date)
         return review_run_id, True
 
 
@@ -1885,12 +1992,14 @@ def persist_strategy_pilot_review(
     target_prices: dict[str, object],
 ) -> bool:
     with connect(settings) as conn:
-        return _insert_strategy_pilot_results_conn(
+        created = _insert_strategy_pilot_results_conn(
             conn,
             signal_snapshot_id=signal_snapshot_id,
             review_date=review_date,
             target_prices=target_prices,
         )
+        _capture_open_close_returns_conn(conn, review_date)
+        return created
 
 
 def _insert_strategy_pilot_results_conn(

@@ -1,5 +1,6 @@
 import { beatingUniverseLabel, evidenceWindowOptions, findStrategySummary, guardrailDisplay } from "../data/strategyEvidenceViewModel.mjs";
-import type { EvidenceWindow, StrategyEvidence } from "../domain/strategyEvidence";
+import { openCloseSummaryDisplay } from "../data/openCloseViewModel.mjs";
+import type { EvidenceWindow, PilotSessionArm, StrategyEvidence } from "../domain/strategyEvidence";
 import { displayDate, fixed, label, percent, ratioPercent, valueTone } from "../format";
 
 export function EvidenceWindowControl({ value, onChange }: {
@@ -168,6 +169,19 @@ export function BreadthEvidencePanel({ evidence }: { evidence: StrategyEvidence 
   );
 }
 
+function PilotArmCell({ arm }: { arm: PilotSessionArm | null }) {
+  if (!arm) return <td className="neutral">—</td>;
+  const secondary = openCloseSummaryDisplay(arm.openToClose);
+  return (
+    <td className={valueTone(arm.averageReturn)}>
+      {percent(arm.averageReturn)}
+      <small className={`open-close-inline ${secondary.tone}`} title={secondary.detail}>
+        Open to close (Yahoo) {secondary.text}{secondary.captured && ` · gap ${secondary.gapText}`}
+      </small>
+    </td>
+  );
+}
+
 export function PilotSessionTable({ evidence }: { evidence: StrategyEvidence }) {
   return (
     <section className="panel pilot-session-panel" aria-labelledby="pilot-session-title">
@@ -183,8 +197,8 @@ export function PilotSessionTable({ evidence }: { evidence: StrategyEvidence }) 
                 <tr key={session.signalSnapshotId}>
                   <td>{displayDate(session.signalDate)}</td>
                   <td><span className={`evidence-status evidence-status-${session.pairStatus}`}>{session.pairStatus}</span></td>
-                  <td className={session.scoreRanked ? valueTone(session.scoreRanked.averageReturn) : "neutral"}>{session.scoreRanked ? percent(session.scoreRanked.averageReturn) : "—"}</td>
-                  <td className={session.bucketed ? valueTone(session.bucketed.averageReturn) : "neutral"}>{session.bucketed ? percent(session.bucketed.averageReturn) : "—"}</td>
+                  <PilotArmCell arm={session.scoreRanked} />
+                  <PilotArmCell arm={session.bucketed} />
                 </tr>
               ))}
             </tbody>

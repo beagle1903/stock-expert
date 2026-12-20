@@ -390,7 +390,7 @@ button:focus-visible {
 .review-metrics {
   margin: 0;
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
   padding: 14px 0;
   border-bottom: 1px solid var(--line);
 }
@@ -419,6 +419,27 @@ button:focus-visible {
 
 .threshold strong { color: #d7deea; }
 .review-panel h3 { margin: 0; padding: 11px 6px; }
+
+/* Issue #50: secondary Yahoo open-to-close figure, shown next to the primary return. */
+.open-close-note {
+  margin: 0;
+  padding: 10px 6px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.open-close-inline {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.open-close-inline.positive { color: var(--teal); }
+.open-close-inline.negative { color: var(--rose); }
 
 .outcome-table {
   width: 100%;

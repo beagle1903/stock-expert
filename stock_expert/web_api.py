@@ -30,6 +30,7 @@ from stock_expert.database import (
     load_session_coverage_inputs,
     review_benchmark_rows_conn,
 )
+from stock_expert.open_close import open_close_summary, pick_open_close
 from stock_expert.llm_pilot_api import (
     LlmPilotNotFound,
     load_llm_pilot,
@@ -131,8 +132,52 @@ def _serialize_missed_mover(row: Any) -> dict[str, Any]:
     }
 
 
+# Secondary Yahoo open-to-close columns (#50), LEFT JOINed as alias ``otc`` on the
+# pick's own review date; NULL means not_captured. Display only.
+_OPEN_CLOSE_COLUMNS = """
+    otc.return_pct AS otc_return_pct, otc.open_price AS otc_open_price,
+    otc.close_price AS otc_close_price, otc.source_label AS otc_source_label,
+    otc.source_snapshot_id AS otc_source_snapshot_id
+"""
+
+
+def _pilot_open_close_by_arm(connection: Any, snapshot_ids: list[int]) -> dict[tuple[int, str], dict[str, Any]]:
+    """Secondary open-to-close summary per bucketed-default pilot arm, over the
+    arm's primary-priced picks. Never read by pilot decisions."""
+    if not snapshot_ids:
+        return {}
+    placeholders = ",".join("?" for _ in snapshot_ids)
+    grouped: dict[tuple[int, str], list[tuple[float, dict[str, Any]]]] = {}
+    for row in connection.execute(
+        f"""
+        SELECT pilot.signal_snapshot_id, pilot.strategy, pilot.return_pct, {_OPEN_CLOSE_COLUMNS}
+        FROM strategy_pilot_picks AS pilot
+        LEFT JOIN open_close_returns AS otc
+          ON otc.review_date = pilot.review_date AND otc.ticker = pilot.ticker
+        WHERE pilot.pilot_name = ?
+          AND pilot.signal_snapshot_id IN ({placeholders})
+          AND pilot.return_pct IS NOT NULL
+        ORDER BY pilot.signal_snapshot_id, pilot.strategy, pilot.selection_rank
+        """,
+        [PILOT_NAME, *snapshot_ids],
+    ):
+        primary = float(row["return_pct"])
+        key = (int(row["signal_snapshot_id"]), str(row["strategy"]))
+        grouped.setdefault(key, []).append((primary, pick_open_close(primary, row)))
+    return {key: open_close_summary(items) for key, items in grouped.items()}
+
+
 def _serialize_review(review: Any, outcomes: list[Any], missed_movers: list[Any]) -> dict[str, Any]:
     missed_movers_captured = bool(review["missed_movers_captured"])
+    serialized_outcomes = [
+        {
+            "ticker": str(outcome["ticker"]),
+            "returnPct": float(outcome["return_pct"]),
+            "won": bool(outcome["won"]),
+            "openToClose": pick_open_close(float(outcome["return_pct"]), outcome),
+        }
+        for outcome in outcomes
+    ]
     return {
         "id": int(review["id"]),
         "signalDate": str(review["as_of_date"]),
@@ -142,14 +187,10 @@ def _serialize_review(review: Any, outcomes: list[Any], missed_movers: list[Any]
         "wins": int(review["wins"]),
         "pickCount": int(review["pick_count"]),
         "minimumWinReturn": MIN_DAILY_WIN_RETURN,
-        "outcomes": [
-            {
-                "ticker": str(outcome["ticker"]),
-                "returnPct": float(outcome["return_pct"]),
-                "won": bool(outcome["won"]),
-            }
-            for outcome in outcomes
-        ],
+        "outcomes": serialized_outcomes,
+        "openToClose": open_close_summary(
+            (item["returnPct"], item["openToClose"]) for item in serialized_outcomes
+        ),
         "missedMoversStatus": "captured" if missed_movers_captured else "not_captured",
         "missedMovers": [
             _serialize_missed_mover(row)
@@ -171,13 +212,15 @@ def _load_review_by_id_connection(connection: Any, review_id: int) -> dict[str, 
     if review is None:
         return None
     outcomes = connection.execute(
-        """
-        SELECT ticker, return_pct, won
-        FROM review_pick_results
-        WHERE review_run_id = ?
-        ORDER BY score DESC, ticker
+        f"""
+        SELECT result.ticker, result.return_pct, result.won, {_OPEN_CLOSE_COLUMNS}
+        FROM review_pick_results AS result
+        LEFT JOIN open_close_returns AS otc
+          ON otc.review_date = ? AND otc.ticker = result.ticker
+        WHERE result.review_run_id = ?
+        ORDER BY result.score DESC, result.ticker
         """,
-        (review_id,),
+        (str(review["review_date"]), review_id),
     ).fetchall()
     missed_movers = connection.execute(
         """
@@ -467,9 +510,9 @@ def load_strategy_playback(settings: Settings, review_id: int) -> dict[str, Any]
 
         basket_rows = list(
             connection.execute(
-                """
+                f"""
                 SELECT result.ticker, result.score, result.open_price, result.close_price,
-                       result.return_pct, result.won, candidate.candidate_rank,
+                       result.return_pct, result.won, {_OPEN_CLOSE_COLUMNS}, candidate.candidate_rank,
                        candidate.momentum, candidate.volume, candidate.technical,
                        candidate.fundamental, candidate.quality, candidate.setup_penalty,
                        candidate.selected_score_ranked, candidate.selected_bucketed,
@@ -481,10 +524,13 @@ def load_strategy_playback(settings: Settings, review_id: int) -> dict[str, Any]
                 LEFT JOIN picks AS persisted
                   ON persisted.snapshot_id = ?
                  AND persisted.ticker = result.ticker
+                LEFT JOIN open_close_returns AS otc
+                  ON otc.review_date = ?
+                 AND otc.ticker = result.ticker
                 WHERE result.review_run_id = ?
                 ORDER BY result.score DESC, result.ticker
                 """,
-                (snapshot_id, review_id),
+                (snapshot_id, str(review_row["review_date"]), review_id),
             )
         )
         pilot_rows = []
@@ -500,6 +546,9 @@ def load_strategy_playback(settings: Settings, review_id: int) -> dict[str, Any]
                     (PILOT_NAME, snapshot_id),
                 )
             )
+        pilot_open_close = _pilot_open_close_by_arm(
+            connection, [int(snapshot_id)] if snapshot_id is not None else []
+        )
         signal_weights = connection.execute(
             """
             SELECT date, momentum_weight, volume_weight
@@ -562,6 +611,7 @@ def load_strategy_playback(settings: Settings, review_id: int) -> dict[str, Any]
                     "returnPct": float(row["return_pct"]),
                     "won": bool(row["won"]),
                 },
+                "openToClose": pick_open_close(float(row["return_pct"]), row),
             }
         )
 
@@ -606,6 +656,9 @@ def load_strategy_playback(settings: Settings, review_id: int) -> dict[str, Any]
                     "wins": int(row["wins"]),
                     "averageReturn": float(row["avg_return"]),
                     "isComplete": bool(row["is_complete"]),
+                    "openToClose": pilot_open_close.get(
+                        (int(snapshot_id), str(row["strategy"])), open_close_summary([])
+                    ),
                 }
                 for row in pilot_rows
             ],
@@ -681,19 +734,21 @@ def _serialize_candidate_diagnostics(rows: list[Any]) -> dict[str, Any]:
     }
 
 
-def _pilot_session_payload(row: Any) -> dict[str, Any]:
+def _pilot_session_payload(row: Any, open_close: dict[str, Any] | None = None) -> dict[str, Any]:
     return {
         "pickCount": int(row["pick_count"]),
         "evaluatedCount": int(row["evaluated_count"]),
         "wins": int(row["wins"]),
         "averageReturn": float(row["avg_return"]),
         "isComplete": bool(row["is_complete"]),
+        "openToClose": open_close if open_close is not None else open_close_summary([]),
     }
 
 
 def _strategy_comparison(
     rows: list[Any],
     expected_sessions: list[dict[str, Any]] | None = None,
+    open_close_by_arm: dict[tuple[int, str], dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     sessions: dict[int, dict[str, Any]] = {
         int(row["signalSnapshotId"]): {
@@ -717,7 +772,9 @@ def _strategy_comparison(
             },
         )
         key = "scoreRanked" if row["strategy"] == "score_ranked" else "bucketed"
-        session[key] = _pilot_session_payload(row)
+        session[key] = _pilot_session_payload(
+            row, (open_close_by_arm or {}).get((snapshot_id, str(row["strategy"])))
+        )
 
     ordered_sessions = sorted(
         sessions.values(),
@@ -940,6 +997,7 @@ def load_strategy_evidence(
             if row["signal_snapshot_id"] is not None
         ]
         selected_session_rows: list[Any] = []
+        pilot_open_close: dict[tuple[int, str], dict[str, Any]] = {}
         breadth_counts: dict[int, Any] = {}
         if snapshot_ids:
             snapshot_placeholders = ",".join("?" for _ in snapshot_ids)
@@ -955,6 +1013,7 @@ def load_strategy_evidence(
                     [PILOT_NAME, *snapshot_ids],
                 )
             )
+            pilot_open_close = _pilot_open_close_by_arm(connection, snapshot_ids)
             breadth_counts = {
                 int(row["snapshot_id"]): row
                 for row in connection.execute(
@@ -1079,6 +1138,7 @@ def load_strategy_evidence(
         "comparison": _strategy_comparison(
             selected_session_rows,
             expected_pilot_sessions,
+            pilot_open_close,
         ),
         "universeBenchmark": benchmark_window_summary(
             [session for session in benchmark_sessions if session["reviewId"] in included_review_ids]

@@ -1,3 +1,5 @@
+import type { OpenCloseSummary } from "./openClose";
+
 export type EvidenceWindow = "5" | "10" | "20" | "all";
 export type EvidenceAvailability = "available" | "partial" | "unavailable";
 
@@ -25,6 +27,8 @@ export interface PilotSessionArm {
   wins: number;
   averageReturn: number;
   isComplete: boolean;
+  /** Secondary Yahoo open-to-close (#50); display only, never a pilot input. */
+  openToClose?: OpenCloseSummary;
 }
 
 export interface PilotSessionEvidence {
