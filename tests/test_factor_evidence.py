@@ -173,6 +173,17 @@ class TopThreeEvidenceGateTests(unittest.TestCase):
         self.assertEqual(gate["reason"], "unstable_edge")
         self.assertAlmostEqual(gate["top_3_ahead_share"], 0.5)
 
+    def test_tied_sessions_are_not_counted_ahead(self) -> None:
+        # Five equal +5% returns give means that differ only by float noise.
+        rows = gate_rows(4, top3=-0.05, rest=-0.25)
+        for owner in range(5, 11):
+            rows += [candidate(owner, rank, 0.05) for rank in range(1, 6)]
+        gate = top_three_evidence_gate(rows)
+        self.assertEqual(gate["complete_session_count"], 10)
+        self.assertEqual(gate["top_3_ahead_sessions"], 4)
+        self.assertEqual(gate["reason"], "unstable_edge")
+        self.assertFalse(gate["passed"])
+
     def test_effect_size_boundary(self) -> None:
         # edge = top3 - (3 * top3 + 2 * rest) / 5 = 2 * (top3 - rest) / 5
         self.assertTrue(top_three_evidence_gate(gate_rows(10, top3=0.0125, rest=0.0))["passed"])

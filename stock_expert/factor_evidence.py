@@ -194,7 +194,8 @@ def top_three_evidence_gate(rows: Iterable[object]) -> dict[str, object]:
             continue
         top_three = sum(by_rank[rank] for rank in range(1, 4)) / 3
         top_five = sum(by_rank[rank] for rank in range(1, 6)) / 5
-        edges.append(top_three - top_five)
+        # Rounded per session so a tie (e.g. five equal returns) is not counted ahead on float noise.
+        edges.append(round(top_three - top_five, 6))
     ahead = sum(1 for edge in edges if edge > 0)
     # Rounded before comparison so a threshold hit exactly is not lost to float noise.
     ahead_share = round(ahead / len(edges), 6) if edges else 0.0
