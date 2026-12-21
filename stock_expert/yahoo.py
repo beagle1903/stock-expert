@@ -250,6 +250,7 @@ def _publish_yahoo_results(
     db_rows: list[tuple[str, date, float, float, float]],
     failures: list[dict[str, str]],
     import_db: bool,
+    fetch_started_at: datetime | None = None,
 ) -> tuple[bool, int, int]:
     preserved_existing_output = False
     incomplete = bool(failures)
@@ -261,7 +262,12 @@ def _publish_yahoo_results(
         preserved_existing_output = True
     imported_rows = 0
     if import_db and db_rows and not preserved_existing_output:
-        persist_yahoo_prices(settings, db_rows, source_dir=_yahoo_source_dir(settings, output_file))
+        persist_yahoo_prices(
+            settings,
+            db_rows,
+            source_dir=_yahoo_source_dir(settings, output_file),
+            fetched_at=fetch_started_at,
+        )
         imported_rows = len(db_rows)
     return preserved_existing_output, rows_written, imported_rows
 
@@ -276,6 +282,10 @@ def download_ohlcv_command(
     max_retries: int,
 ) -> str:
     output_file = resolve_yahoo_output_path(settings, output_path)
+    # Bars are fetched one ticker at a time and stored as one batch at the end; the
+    # run is stamped with the fetch start so a pre-close bar never passes the
+    # open-to-close after-close gate (#50).
+    fetch_started_at = datetime.now(UTC)
     csv_rows: list[dict[str, object]] = []
     db_rows: list[tuple[str, date, float, float, float]] = []
     failures: list[dict[str, str]] = []
@@ -308,7 +318,8 @@ def download_ohlcv_command(
 
     csv_rows.sort(key=lambda item: (str(item["ticker"]), str(item["date"])))
     preserved_existing_output, rows_written, imported_rows = _publish_yahoo_results(
-        settings, output_file, csv_rows, db_rows, failures, import_db=import_db
+        settings, output_file, csv_rows, db_rows, failures, import_db=import_db,
+        fetch_started_at=fetch_started_at,
     )
 
     return json.dumps(
@@ -346,6 +357,7 @@ def import_ohlcv_excel_command(
     failures: list[dict[str, str]] = []
     total = len(tickers)
     output_file = resolve_yahoo_output_path(settings, "data/yahoo_ohlcv.csv")
+    fetch_started_at = datetime.now(UTC)  # see download_ohlcv_command (#50)
 
     for index, raw_ticker in enumerate(tickers, start=1):
         yahoo_symbol, local_ticker = normalize_yahoo_symbol(raw_ticker)
@@ -372,7 +384,8 @@ def import_ohlcv_excel_command(
 
     csv_rows.sort(key=lambda item: (str(item["ticker"]), str(item["date"])))
     preserved_existing_output, rows_written, imported_rows = _publish_yahoo_results(
-        settings, output_file, csv_rows, db_rows, failures, import_db=True
+        settings, output_file, csv_rows, db_rows, failures, import_db=True,
+        fetch_started_at=fetch_started_at,
     )
     return json.dumps(
         {

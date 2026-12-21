@@ -256,6 +256,9 @@ class YahooTests(unittest.TestCase):
         self.assertEqual(payload["failures"][0]["ticker"], "FAIL")
         self.assertTrue((self.settings.data_dir / "download.csv").exists())
         self.assertEqual(len(persist_yahoo_prices.call_args.args[1]), 2)
+        # The batch is stamped with the fetch start, not its save time (#50).
+        fetched_at = persist_yahoo_prices.call_args.kwargs["fetched_at"]
+        self.assertIsNotNone(fetched_at.tzinfo)
         sleep.assert_called_once_with(0.1)
 
     def test_download_command_preserves_existing_csv_when_all_tickers_fail(self) -> None:

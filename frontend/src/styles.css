@@ -420,6 +420,36 @@ button:focus-visible {
 .threshold strong { color: #d7deea; }
 .review-panel h3 { margin: 0; padding: 11px 6px; }
 
+/* Issue #50: secondary Yahoo open-to-close figure, shown next to the primary return. */
+.open-close-note {
+  margin: 0;
+  padding: 10px 6px;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.open-close-summary strong small { font-weight: 400; color: var(--muted); }
+.open-close-summary strong.positive { color: var(--teal); }
+.open-close-summary strong.negative { color: var(--rose); }
+.review-panel .table-scroll .outcome-table { min-width: 420px; }
+
+.open-close-inline {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.open-close-inline .open-close-value.positive { color: var(--teal); }
+.open-close-inline .open-close-value.negative { color: var(--rose); }
+/* Same neutral as the Reviews table Gap column: the gap is not a win or loss. */
+.open-close-inline .open-close-gap { color: var(--text); }
+/* The playback arm cards capitalize their spans; keep the "gap" label lowercase. */
+.open-close-inline span { text-transform: none; }
+
 .outcome-table {
   width: 100%;
   border-collapse: collapse;

@@ -1,4 +1,5 @@
 import type { ReviewSummary } from "../domain/dashboard";
+import { openCloseSummaryDisplay, pickOpenCloseDisplay } from "../data/openCloseViewModel.mjs";
 import { percent, reviewDate, valueTone } from "../format";
 
 export function ReviewPanel({ review, expanded = false, title = "Last review", loading = false }: {
@@ -23,6 +24,7 @@ export function ReviewPanel({ review, expanded = false, title = "Last review", l
       </section>
     );
   }
+  const openClose = openCloseSummaryDisplay(review.openToClose);
   return (
     <section className={`panel review-panel ${expanded ? "is-expanded" : ""}`} aria-labelledby="review-title">
       <h2 id="review-title">{title}</h2>
@@ -40,24 +42,41 @@ export function ReviewPanel({ review, expanded = false, title = "Last review", l
         <span>Minimum win threshold</span>
         <strong>+{(review.minimumWinReturn * 100).toFixed(0)}%</strong>
       </div>
+      <div className="threshold open-close-summary">
+        <span>Open to close (Yahoo)</span>
+        <strong className={openClose.tone}>
+          {openClose.text}{openClose.coverageText && <small> ({openClose.coverageText})</small>}
+        </strong>
+      </div>
+      <p className="open-close-note">
+        Return runs from the stored open, which for daily_csv is the previous close, so it includes the overnight gap.
+        Yahoo O→C is a secondary open-to-close figure from optional Yahoo OHLCV bars; gap is return minus it (approximate: different sources). {openClose.detail}
+      </p>
       <h3>Reviewed outcomes</h3>
       {review.outcomes.length === 0 ? (
         <p className="review-empty-outcomes">No pick outcomes were recorded for this review.</p>
       ) : (
+        <div className="table-scroll">
         <table className="outcome-table" aria-label="Reviewed pick outcomes">
           <thead>
-            <tr><th scope="col">Pick</th><th scope="col">Return</th><th scope="col">Result</th></tr>
+            <tr><th scope="col">Pick</th><th scope="col">Return</th><th scope="col"><abbr title="Open to close (Yahoo)" aria-label="Open to close (Yahoo)">Yahoo O→C</abbr></th><th scope="col">Gap</th><th scope="col">Result</th></tr>
           </thead>
           <tbody>
-            {review.outcomes.map((outcome) => (
-              <tr key={outcome.ticker}>
-                <td><strong>{outcome.ticker}</strong></td>
-                <td className={valueTone(outcome.returnPct)}>{percent(outcome.returnPct)}</td>
-                <td className={outcome.won ? "positive" : "negative"}>{outcome.won ? "Win" : "Loss"}</td>
-              </tr>
-            ))}
+            {review.outcomes.map((outcome) => {
+              const secondary = pickOpenCloseDisplay(outcome.openToClose);
+              return (
+                <tr key={outcome.ticker}>
+                  <td><strong>{outcome.ticker}</strong></td>
+                  <td className={valueTone(outcome.returnPct)}>{percent(outcome.returnPct)}</td>
+                  <td className={secondary.tone}>{secondary.text}</td>
+                  <td className="neutral">{secondary.gapText}</td>
+                  <td className={outcome.won ? "positive" : "negative"}>{outcome.won ? "Win" : "Loss"}</td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
+        </div>
       )}
     </section>
   );

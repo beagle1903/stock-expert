@@ -1,3 +1,5 @@
+import type { OpenCloseSummary, PickOpenClose } from "./openClose";
+
 export type ViewKey = "overview" | "picks" | "reviews" | "snapshots" | "diagnostics" | "llm" | "runs";
 export type RiskLevel = "high" | "medium" | "low";
 
@@ -26,8 +28,11 @@ export interface Pick {
 
 export interface ReviewOutcome {
   ticker: string;
+  /** Primary return: stored open (the previous close for daily_csv) to close. */
   returnPct: number;
   won: boolean;
+  /** Secondary Yahoo open-to-close (#50); absent in older responses. */
+  openToClose?: PickOpenClose;
 }
 
 export type MissedMoverClassification = "actionable" | "non_actionable";
@@ -63,6 +68,8 @@ export interface ReviewSummary {
   pickCount: number;
   minimumWinReturn: number;
   outcomes: ReviewOutcome[];
+  /** Secondary Yahoo open-to-close summary (#50); absent in older responses. */
+  openToClose?: OpenCloseSummary;
   missedMoversStatus: MissedMoversStatus;
   missedMovers: MissedMover[];
 }

@@ -1,4 +1,5 @@
 import type { ReviewSummary, SignalWindow } from "./dashboard";
+import type { OpenCloseSummary, PickOpenClose } from "./openClose";
 
 export type PlaybackAvailability = "available" | "partial" | "unavailable";
 
@@ -22,6 +23,7 @@ export interface StrategyPlaybackPick {
     returnPct: number;
     won: boolean;
   };
+  openToClose?: PickOpenClose;
 }
 
 export interface StrategyPlayback {
@@ -60,6 +62,7 @@ export interface StrategyPlayback {
       wins: number;
       averageReturn: number;
       isComplete: boolean;
+      openToClose?: OpenCloseSummary;
     }>;
   };
 }
