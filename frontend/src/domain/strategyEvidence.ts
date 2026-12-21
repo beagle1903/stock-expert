@@ -145,6 +145,8 @@ export interface StrategyEvidence {
     strategies: Array<{ strategy: string } & EvidenceMetricSummary>;
     note: string;
   };
+  // Optional: payloads from before issue #43 have no factor section.
+  factorEvidence?: FactorEvidence;
   breadth: {
     status: EvidenceAvailability;
     availableSessionCount: number;
@@ -163,4 +165,28 @@ export interface StrategyEvidence {
       advancerRatio: number | null;
     }>;
   };
+}
+
+// Issue #43: descriptive per-field evidence over review-owned candidate outcomes.
+export interface FactorEvidenceField {
+  field: "score" | "momentum" | "volume" | "technical" | "quality" | "fundamental" | "setup_penalty";
+  icSessionCount: number;
+  meanRankIc: number | null;
+  tStat: number | null;
+  positiveIcShare: number | null;
+  topHitRate: number | null;
+  topHitCount: number;
+  rankBands: Array<{ band: string; count: number; avgReturn: number | null }>;
+}
+
+export interface FactorEvidence {
+  status: "available" | "unavailable";
+  sessionCount: number;
+  skippedSessionCount: number;
+  minimumCandidatesPerSession: number;
+  candidateCount: number;
+  hitRateTopN: number;
+  baseWinRate: number | null;
+  fields: FactorEvidenceField[];
+  note: string;
 }

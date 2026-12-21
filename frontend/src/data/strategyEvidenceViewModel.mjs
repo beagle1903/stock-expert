@@ -61,6 +61,11 @@ export function evidenceDisplayState(evidence) {
   if (evidence.candidateEvidence.status !== "available") {
     notices.push("Some reviews do not contain persisted candidate outcomes.");
   }
+  if (evidence.factorEvidence && evidence.factorEvidence.status !== "available") {
+    notices.push(
+      `No review in this window has at least ${evidence.factorEvidence.minimumCandidatesPerSession} stored candidates, so factor evidence is unavailable.`,
+    );
+  }
   if (evidence.breadth.status !== "available") {
     notices.push("Some reviews do not identify a signal snapshot for breadth evidence.");
   }
@@ -134,4 +139,21 @@ export function beatingUniverseLabel(benchmark) {
   if (!benchmark || benchmark.capturedSessionCount === 0) return "—";
   const base = `${benchmark.sessionsBeatingUniverse}/${benchmark.capturedSessionCount}`;
   return benchmark.notCapturedSessionCount > 0 ? `${base} captured` : base;
+}
+
+// Issue #43: factor evidence is descriptive only; these helpers never rank.
+export function factorCoverageLabel(factor) {
+  if (!factor) return "Factor evidence not reported";
+  const sessions = `${factor.sessionCount} session${factor.sessionCount === 1 ? "" : "s"}`;
+  const skipped = factor.skippedSessionCount > 0
+    ? ` · ${factor.skippedSessionCount} skipped (under ${factor.minimumCandidatesPerSession} candidates)`
+    : "";
+  return `${sessions} with ${factor.minimumCandidatesPerSession}+ candidates · ${factor.candidateCount} candidates${skipped}`;
+}
+
+export const FACTOR_T_STAT_MARK = 2;
+
+export function factorIcStrength(row) {
+  if (row.tStat === null || row.tStat === undefined) return "undefined";
+  return Math.abs(row.tStat) >= FACTOR_T_STAT_MARK ? "notable" : "noise";
 }

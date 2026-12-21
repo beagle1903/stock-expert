@@ -46,6 +46,7 @@ from stock_expert.database import (
     replace_picks_for_date,
     upsert_signals,
 )
+from stock_expert.factor_evidence import top_three_evidence_gate
 from stock_expert.llm_strategy import PROMPT_VERSION, build_rerank_prompt, prompt_hash, response_schema, run_rerank
 from stock_expert.models import LlmShadowPublication, LlmStrategyRunRecord, PickRow, SignalRow, Weights
 from stock_expert.openrouter import scrub_secret
@@ -990,13 +991,12 @@ def adaptive_pick_exposure(
 ) -> dict[str, object]:
     exposure = market_breadth_exposure(settings, prices)
     cap = int(exposure["pick_count_cap"])
-    diagnostics = rolling_candidate_diagnostics(
-        get_candidate_outcomes(
-            settings,
-            limit_sessions=20,
-            before_review_date=before_review_date,
-        )
+    outcomes = get_candidate_outcomes(
+        settings,
+        limit_sessions=20,
+        before_review_date=before_review_date,
     )
+    diagnostics = rolling_candidate_diagnostics(outcomes)
     cutoff_analysis = diagnostics["cutoff_analysis"]
     if cutoff_analysis["best_cutoff"] != "top_3":
         return exposure
@@ -1006,7 +1006,15 @@ def adaptive_pick_exposure(
     if top_three is None or top_five is None:
         return exposure
     if top_five["avg_return"] < 0 and top_three["avg_return"] > top_five["avg_return"]:
+        # #43: the best-cutoff signal alone is noise-driven; it may only shrink exposure
+        # once the minimum-evidence gate passes (docs/context/decisions.md).
+        gate = top_three_evidence_gate(outcomes)
+        if not gate["passed"]:
+            held = dict(exposure)
+            held["top_3_evidence_gate"] = gate
+            return held
         adjusted = dict(exposure)
+        adjusted["top_3_evidence_gate"] = gate
         adjusted["breadth_pick_count_cap"] = cap
         adjusted["pick_count_cap"] = min(cap, 3)
         adjusted["policy"] = "reduced_for_rolling_top_3" if cap > 3 else exposure["policy"]

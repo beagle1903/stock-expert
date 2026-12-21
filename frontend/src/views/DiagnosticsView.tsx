@@ -4,6 +4,7 @@ import {
   BreadthEvidencePanel,
   CandidateEvidencePanel,
   EvidenceWindowControl,
+  FactorEvidencePanel,
   PilotPanel,
   PilotSessionTable,
   StrategyComparisonPanel,
@@ -71,6 +72,7 @@ export function DiagnosticsView({
           <div className="lab-summary-grid"><PilotPanel evidence={evidence} /><StrategyComparisonPanel evidence={evidence} /></div>
           <UniverseBenchmarkPanel evidence={evidence} />
           <CandidateEvidencePanel evidence={evidence} />
+          <FactorEvidencePanel evidence={evidence} />
           <div className="lab-detail-grid"><BreadthEvidencePanel evidence={evidence} /><PilotSessionTable evidence={evidence} /></div>
         </>
       )}
