@@ -13,7 +13,7 @@
 - `bucketed-default-v1` makes bucketed selection the persisted default while its controlled pilot is active; score-ranked remains the complete control basket
 - The pilot uses the existing cap of 5 picks unless breadth or rolling candidate evidence favors a tighter cutoff
 - Weak market breadth reduces the default exposure cap to 3 picks below a 30% advancer ratio and 2 picks below a 20% advancer ratio
-- Rolling candidate evidence available before the signal date can reduce default exposure to 3 picks when `top_3` is the best observed cutoff and top-5 average return is negative
+- Rolling candidate evidence available before the signal date can reduce default exposure to 3 picks when `top_3` is the best observed cutoff and top-5 average return is negative, and only if the minimum-evidence gate passes: at least 10 complete review-owned sessions, top 3 ahead of top 5 in at least 60% of them, and a mean per-session edge of at least 0.5 percentage points. A blocked switch keeps the breadth default and reports `top_3_evidence_gate` in the exposure JSON (issue #43, `docs/context/decisions.md`)
 - Bucketed selection composes 2 `core_momentum`, 2 `breakout_technical`, and 1 `coverage_recovery`, with score-ordered fill when a bucket lacks enough eligible names
 - Both breadth-matched baskets and the operational picks are published in one transaction for every pilot-eligible normal pick run
 - Signal dates before the pilot start remain score-ranked and do not enter pilot evidence

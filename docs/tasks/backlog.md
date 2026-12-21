@@ -19,6 +19,11 @@ starts with item 2.
 - [x] **4. Historical Strategy Playback** — provide a read-only signal-date view of the preserved basket, evidence, market context, and eventual review outcome. See `docs/tasks/historical-strategy-playback.md`.
 - [x] **3. Data Quality & Snapshot History** — persist snapshot provenance and validation metrics, then expose import health, coverage, mapping failures, lineage, and prior-snapshot comparison. Shipped on `main` via [PR #19](https://github.com/beagle1903/stock-expert/pull/19); GitHub issue #11 is closed. See `docs/tasks/data-quality-snapshot-history.md`.
 
+## Follow-ups from issue #43
+
+- [ ] Persist a wider or random sample of non-top-50 candidates so the score's pool selection (top 50 vs the rest of the universe) can be measured; factor evidence today only sees the top 50.
+- [ ] Decide what to do with the saturated momentum weight loop (`rolling_review_weights` sits at its 0.40 floor): widen, replace with evidence-based weights, or remove. Gather factor evidence over more sessions first.
+
 Implementation order after Missed-Mover Explorer remains a deliberate user
 choice; roadmap order above reflects estimated implementation cost, not
 architectural importance.

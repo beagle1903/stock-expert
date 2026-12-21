@@ -193,6 +193,8 @@ class RoutineWebApiTests(unittest.TestCase):
         self.assertEqual(evidence["window"]["includedReviewCount"], 0)
         self.assertEqual(evidence["comparison"]["status"], "unavailable")
         self.assertEqual(evidence["candidateEvidence"]["status"], "unavailable")
+        self.assertEqual(evidence["factorEvidence"]["status"], "unavailable")
+        self.assertEqual(evidence["factorEvidence"]["sessionCount"], 0)
         self.assertEqual(evidence["breadth"]["status"], "unavailable")
         self.assertIsNone(evidence["window"]["sessionSpan"])
 
@@ -354,6 +356,62 @@ class RoutineWebApiTests(unittest.TestCase):
             [row["advancerRatio"] for row in evidence["breadth"]["sessions"]],
             [0.5, 0.25],
         )
+
+    def add_candidate_outcomes(self, review_id: int, signal_date: str, review_date: str, ranks: range) -> None:
+        with connect(self.settings) as connection:
+            connection.executemany(
+                """
+                INSERT INTO candidate_outcomes (
+                    review_run_id, signal_date, review_date, ticker,
+                    candidate_rank, score, momentum, volume, technical,
+                    fundamental, quality, setup_penalty, selected_score_ranked,
+                    selected_bucketed, bucketed_bucket, return_pct, won
+                ) VALUES (?, ?, ?, ?, ?, ?, 0.5, 0.5, 0.0, 0.0, 0.0, 0.0, 0, 0, NULL, ?, 0)
+                """,
+                [
+                    (review_id, signal_date, review_date, f"X{review_id}{rank}", rank, 1.0 - rank / 100, -rank / 100)
+                    for rank in ranks
+                ],
+            )
+
+    def test_strategy_evidence_factor_section_is_windowed_and_skips_thin_sessions(self) -> None:
+        _, first_review = self.seed_strategy_evidence_session(
+            signal_date="2026-07-01",
+            review_date="2026-07-02",
+            score_return=0.01,
+            bucketed_return=0.02,
+            advancer_count=2,
+        )
+        self.add_candidate_outcomes(first_review, "2026-07-01", "2026-07-02", range(6, 12))
+        _, second_review = self.seed_strategy_evidence_session(
+            signal_date="2026-07-02",
+            review_date="2026-07-03",
+            score_return=0.01,
+            bucketed_return=0.02,
+            advancer_count=2,
+        )
+        self.seed_strategy_evidence_session(
+            signal_date="2026-07-03",
+            review_date="2026-07-06",
+            score_return=0.01,
+            bucketed_return=0.02,
+            advancer_count=2,
+        )
+
+        with patch("stock_expert.web_api.rank_candidates", side_effect=AssertionError("ranking invoked")):
+            evidence = load_strategy_evidence(self.settings, window=5, end_review_date=date(2026, 7, 3))
+            everything = load_strategy_evidence(self.settings, window=None)
+
+        factor = evidence["factorEvidence"]
+        self.assertEqual(factor["status"], "available")
+        self.assertEqual(factor["sessionCount"], 1)
+        self.assertEqual(factor["skippedSessionCount"], 1)
+        self.assertEqual(factor["candidateCount"], 11)
+        self.assertEqual(everything["factorEvidence"]["skippedSessionCount"], 2)
+        score = next(row for row in factor["fields"] if row["field"] == "score")
+        self.assertEqual(score["icSessionCount"], 1)
+        self.assertIsNotNone(score["meanRankIc"])
+        self.assertIn("not a forecast", factor["note"])
 
     def test_strategy_evidence_keeps_incomplete_pairs_visible(self) -> None:
         self.seed_strategy_evidence_session(

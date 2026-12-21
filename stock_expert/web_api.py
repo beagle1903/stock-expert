@@ -30,6 +30,7 @@ from stock_expert.database import (
     load_session_coverage_inputs,
     review_benchmark_rows_conn,
 )
+from stock_expert.factor_evidence import factor_evidence
 from stock_expert.open_close import open_close_summary, pick_open_close
 from stock_expert.llm_pilot_api import (
     LlmPilotNotFound,
@@ -967,6 +968,7 @@ def load_strategy_evidence(
                     "missingReviewCount": 0,
                     **_serialize_candidate_diagnostics([]),
                 },
+                "factorEvidence": factor_evidence([]),
                 "breadth": {
                     "status": "unavailable",
                     "availableSessionCount": 0,
@@ -1148,6 +1150,7 @@ def load_strategy_evidence(
             str(pilot_payload["status"]),
         ),
         "candidateEvidence": candidate_evidence,
+        "factorEvidence": factor_evidence(candidate_rows),
         "breadth": {
             "status": breadth_status,
             "availableSessionCount": len(ratios),

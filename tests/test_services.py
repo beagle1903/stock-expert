@@ -651,10 +651,13 @@ class ReviewOutputTests(unittest.TestCase):
             for pick in candidates
         ]
         candidate_outcomes = []
-        for review_date in [date(2026, 4, 17), date(2026, 4, 18), date(2026, 4, 19)]:
+        # #43: adaptive top 3 needs at least 10 complete review-owned sessions.
+        for session in range(10):
+            review_date = date(2026, 3, 1 + session)
             for rank in range(1, 6):
                 candidate_outcomes.append(
                     {
+                        "review_run_id": session + 1,
                         "review_date": review_date.isoformat(),
                         "candidate_rank": rank,
                         "return_pct": 0.05 if rank <= 3 else -0.15,
@@ -1082,10 +1085,13 @@ class ReviewOutputTests(unittest.TestCase):
             for i in range(5)
         ]
         candidate_outcomes = []
-        for review_date in [date(2026, 4, 22), date(2026, 4, 23), date(2026, 4, 24)]:
+        # #43: adaptive top 3 needs at least 10 complete review-owned sessions.
+        for session in range(10):
+            review_date = date(2026, 3, 1 + session)
             for rank in range(1, 6):
                 candidate_outcomes.append(
                     {
+                        "review_run_id": session + 1,
                         "review_date": review_date.isoformat(),
                         "candidate_rank": rank,
                         "return_pct": 0.05 if rank <= 3 else -0.15,
@@ -2089,10 +2095,13 @@ class OutputAndOrderingTests(unittest.TestCase):
             for item in signals
         ]
         candidate_outcomes = []
-        for review_date in [date(2026, 4, 22), date(2026, 4, 23), date(2026, 4, 24)]:
+        # #43: adaptive top 3 needs at least 10 complete review-owned sessions.
+        for session in range(10):
+            review_date = date(2026, 3, 1 + session)
             for rank in range(1, 6):
                 candidate_outcomes.append(
                     {
+                        "review_run_id": session + 1,
                         "review_date": review_date.isoformat(),
                         "candidate_rank": rank,
                         "return_pct": 0.05 if rank <= 3 else -0.15,

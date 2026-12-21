@@ -1,4 +1,4 @@
-import type { EvidenceWindow, StrategyEvidence, StrategySummary, EvidenceMetricSummary, UniverseBenchmark, UniverseGuardrail } from "../domain/strategyEvidence";
+import type { EvidenceWindow, FactorEvidence, FactorEvidenceField, StrategyEvidence, StrategySummary, EvidenceMetricSummary, UniverseBenchmark, UniverseGuardrail } from "../domain/strategyEvidence";
 import type { ViewKey } from "../domain/dashboard";
 
 export const evidenceWindowOptions: EvidenceWindow[];
@@ -32,3 +32,6 @@ export function guardrailDisplay(guardrail: UniverseGuardrail | null | undefined
   detail: string;
 };
 export function beatingUniverseLabel(benchmark: UniverseBenchmark | null | undefined): string;
+export function factorCoverageLabel(factor: FactorEvidence | null | undefined): string;
+export const FACTOR_T_STAT_MARK: number;
+export function factorIcStrength(row: Pick<FactorEvidenceField, "tStat">): "undefined" | "notable" | "noise";

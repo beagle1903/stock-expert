@@ -6,6 +6,8 @@ import {
   createLatestRequestGuard,
   evidenceDisplayState,
   evidenceWindowOptions,
+  factorCoverageLabel,
+  factorIcStrength,
   findEvidencePattern,
   beatingUniverseLabel,
   findStrategySummary,
@@ -223,4 +225,45 @@ test("sessions beating universe never shows not_captured as zero", () => {
   assert.equal(beatingUniverseLabel(undefined), "—");
   assert.equal(beatingUniverseLabel({ capturedSessionCount: 5, notCapturedSessionCount: 0, sessionsBeatingUniverse: 3 }), "3/5");
   assert.equal(beatingUniverseLabel({ capturedSessionCount: 3, notCapturedSessionCount: 7, sessionsBeatingUniverse: 2 }), "2/3 captured");
+});
+
+function factorEvidence(overrides = {}) {
+  return {
+    status: "available",
+    sessionCount: 8,
+    skippedSessionCount: 2,
+    minimumCandidatesPerSession: 10,
+    candidateCount: 400,
+    hitRateTopN: 5,
+    baseWinRate: 0.1,
+    fields: [],
+    note: "Descriptive evidence over reviewed top-50 candidates, not a forecast.",
+    ...overrides,
+  };
+}
+
+test("labels factor coverage with counted and skipped sessions", () => {
+  assert.equal(
+    factorCoverageLabel(factorEvidence()),
+    "8 sessions with 10+ candidates · 400 candidates · 2 skipped (under 10 candidates)",
+  );
+  assert.equal(
+    factorCoverageLabel(factorEvidence({ sessionCount: 1, skippedSessionCount: 0, candidateCount: 50 })),
+    "1 session with 10+ candidates · 50 candidates",
+  );
+  assert.equal(factorCoverageLabel(undefined), "Factor evidence not reported");
+});
+
+test("marks only |t| >= 2 as notable and missing t as undefined", () => {
+  assert.equal(factorIcStrength({ tStat: 2.4 }), "notable");
+  assert.equal(factorIcStrength({ tStat: -2 }), "notable");
+  assert.equal(factorIcStrength({ tStat: 1.99 }), "noise");
+  assert.equal(factorIcStrength({ tStat: null }), "undefined");
+});
+
+test("adds a factor notice only when no window session meets the candidate minimum", () => {
+  assert.deepEqual(evidenceDisplayState(fixture({ factorEvidence: factorEvidence() })), { kind: "complete", notices: [] });
+  const state = evidenceDisplayState(fixture({ factorEvidence: factorEvidence({ status: "unavailable", sessionCount: 0 }) }));
+  assert.equal(state.kind, "partial");
+  assert.match(state.notices[0], /at least 10 stored candidates/);
 });

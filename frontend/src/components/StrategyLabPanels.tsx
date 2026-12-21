@@ -1,7 +1,7 @@
-import { beatingUniverseLabel, evidenceWindowOptions, findStrategySummary, guardrailDisplay } from "../data/strategyEvidenceViewModel.mjs";
+import { beatingUniverseLabel, evidenceWindowOptions, factorCoverageLabel, factorIcStrength, findStrategySummary, guardrailDisplay } from "../data/strategyEvidenceViewModel.mjs";
 import { OpenCloseArmLine } from "./OpenCloseArmLine";
 import type { EvidenceWindow, PilotSessionArm, StrategyEvidence } from "../domain/strategyEvidence";
-import { displayDate, fixed, label, percent, ratioPercent, valueTone } from "../format";
+import { displayDate, fixed, label, percent, ratioPercent, signedFixed, valueTone } from "../format";
 
 export function EvidenceWindowControl({ value, onChange }: {
   value: EvidenceWindow;
@@ -136,6 +136,70 @@ export function CandidateEvidencePanel({ evidence }: { evidence: StrategyEvidenc
           <p className="evidence-coverage">Average stored penalty {fixed(candidates.setupPenalty.averagePenalty)}</p>
         </div>
       </div>
+    </section>
+  );
+}
+
+function optionalPercent(value: number | null) {
+  return value === null ? "—" : percent(value);
+}
+
+function optionalRatio(value: number | null) {
+  return value === null ? "—" : ratioPercent(value);
+}
+
+// Issue #43: read-only descriptive factor evidence; nothing here ranks or selects.
+export function FactorEvidencePanel({ evidence }: { evidence: StrategyEvidence }) {
+  const factor = evidence.factorEvidence;
+  if (!factor) return null;
+  const bands = factor.fields[0]?.rankBands.map((row) => row.band) ?? [];
+  return (
+    <section className="panel factor-evidence-panel" aria-labelledby="factor-evidence-title">
+      <div className="lab-panel-heading">
+        <h3 id="factor-evidence-title">Factor evidence</h3>
+        <span className={`evidence-status evidence-status-${factor.status}`}>{factor.status}</span>
+      </div>
+      <p className="evidence-coverage">Descriptive evidence, not a forecast · signal-date field vs next-session return · {factorCoverageLabel(factor)}</p>
+      {factor.status === "available" ? (
+        <div className="table-scroll">
+          <table className="evidence-table factor-evidence-table">
+            <caption className="visually-hidden">Per-field rank IC, hit rate and rank-band returns over the selected review window</caption>
+            <thead>
+              <tr>
+                <th scope="col">Field</th>
+                <th scope="col">Mean rank IC</th>
+                <th scope="col">t</th>
+                <th scope="col">IC &gt; 0</th>
+                <th scope="col">Top {factor.hitRateTopN} hit rate</th>
+                {bands.map((band) => <th scope="col" key={band}>Rank {band}</th>)}
+              </tr>
+            </thead>
+            <tbody>
+              {factor.fields.map((row) => (
+                <tr key={row.field}>
+                  <th scope="row">{label(row.field)}</th>
+                  <td className={row.meanRankIc === null ? "neutral" : valueTone(row.meanRankIc)}>
+                    {row.meanRankIc === null ? "—" : signedFixed(row.meanRankIc)}
+                  </td>
+                  <td className={`factor-t factor-t-${factorIcStrength(row)}`}>{row.tStat === null ? "—" : `${row.tStat > 0 ? "+" : ""}${row.tStat.toFixed(2)}`}</td>
+                  <td>{optionalRatio(row.positiveIcShare)}<span className="factor-sub"> of {row.icSessionCount}</span></td>
+                  <td>{optionalRatio(row.topHitRate)}</td>
+                  {row.rankBands.map((band) => (
+                    <td key={band.band} className={band.avgReturn === null ? "neutral" : valueTone(band.avgReturn)}>
+                      {optionalPercent(band.avgReturn)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <p className="evidence-coverage">No review in this window has enough stored candidates to measure rank correlation.</p>
+      )}
+      <p className="evidence-coverage">
+        Base win rate {optionalRatio(factor.baseWinRate)} across all counted candidates. {factor.note}
+      </p>
     </section>
   );
 }
