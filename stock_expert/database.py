@@ -2712,6 +2712,48 @@ def get_published_pick_counts(settings: Settings) -> dict[int, int]:
         }
 
 
+def get_reviewed_basket_rows(settings: Settings, through_review_date: date) -> list[sqlite3.Row]:
+    """Each review up to a date with its published picks and their stored results.
+
+    One row per published pick; a review whose basket is no longer stored has one row
+    with a NULL ticker. ``result_count`` and ``priced_at_review`` expose a basket
+    republished after its review. Read-only.
+    """
+    with connect(settings) as conn:
+        return list(
+            conn.execute(
+                f"""
+                SELECT rr.id AS review_run_id, rr.as_of_date AS signal_date, rr.review_date,
+                       rr.signal_snapshot_id, rr.pick_count,
+                       p.ticker, p.selection_bucket, rp.return_pct,
+                       (SELECT COUNT(*) FROM review_pick_results r WHERE r.review_run_id = rr.id) AS result_count,
+                       rp.ticker IS NULL AND EXISTS (
+                           SELECT 1
+                           FROM stocks s
+                           WHERE s.ticker = p.ticker
+                             -- The operational snapshot the review priced picks from.
+                             AND s.snapshot_id = (
+                                 SELECT MAX(id)
+                                 FROM snapshot_runs
+                                 WHERE snapshot_date = rr.review_date
+                                   AND datetime(imported_at) <= datetime(rr.created_at)
+                                   AND {_OPERATIONAL_SNAPSHOT_SQL}
+                             )
+                       ) AS priced_at_review
+                FROM review_runs rr
+                LEFT JOIN picks p
+                    ON p.snapshot_id = rr.signal_snapshot_id
+                LEFT JOIN review_pick_results rp
+                    ON rp.review_run_id = rr.id
+                    AND rp.ticker = p.ticker
+                WHERE rr.review_date <= ?
+                ORDER BY rr.review_date, rr.id, p.score DESC, p.ticker
+                """,
+                (through_review_date.isoformat(),),
+            )
+        )
+
+
 LLM_STRATEGY_RUN_STATUSES = ("ok", "invalid", "error")
 _PARSED_PICK_KEYS = ("ticker", "rank", "rationale")
 _LLM_STRATEGY_RUN_COLUMNS = """

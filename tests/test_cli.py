@@ -1087,6 +1087,11 @@ class CliRoutineEndToEndTests(unittest.TestCase):
             stdout.index("Score-Ranked vs Bucketed Review Comparison:"),
             stdout.index('"name": "no_stretched_penalty_no_technical_boost"'),
         )
+        # So does the capped vs full-size basket comparison (#93).
+        self.assertLess(
+            stdout.index("Score-Ranked vs Bucketed Review Comparison:"),
+            stdout.index('"cap_comparison": {'),
+        )
 
         review = self._rows("SELECT id, as_of_date, review_date, signal_snapshot_id, pick_count FROM review_runs")
         self.assertEqual(review, [(1, self.DAY_ONE, self.DAY_TWO, 1, 5)])

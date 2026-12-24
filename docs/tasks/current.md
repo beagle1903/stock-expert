@@ -70,6 +70,12 @@
 
 ## Active Enhancement
 
+- GitHub issue #93 (capped vs full 5-pick basket) is on
+  `claude/issue-93-cap-comparison-270bed`: `routine` and `review --dry-run`
+  print a reporting-only `cap_comparison` with history by cap reason. The
+  cap, exposure, scores, and selection are unchanged. See
+  `docs/features/review.md`.
+
 - GitHub issue #42 (universe benchmark) is on `claude/universe-benchmark-854684`:
   new persisted reviews store the equal-weight universe mean, median, and
   size of the review-date snapshot once, in the review transaction
