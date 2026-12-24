@@ -3,13 +3,21 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
-from datetime import date
+from datetime import date, timedelta
 
 from stock_expert.benchmark import (
     benchmark_session,
     evaluate_universe_guardrail,
     guardrail_text,
     universe_benchmark,
+)
+from stock_expert.comparison_variants import (
+    ReviewedSession,
+    basket_entries,
+    outcome_stats,
+    replay_matches,
+    reviewed_sessions,
+    stored_selection_stats,
 )
 from stock_expert.config import Settings
 from stock_expert.constants import MIN_DAILY_WIN_RETURN, STRATEGY_FAMILY_LLM, STRATEGY_FAMILY_QUANT
@@ -25,6 +33,8 @@ from stock_expert.database import (
     get_operational_snapshot_dates,
     get_pick_results,
     get_persisted_pick_count,
+    get_point_in_time_market_data,
+    get_published_pick_counts,
     get_prices_for_date,
     get_recent_price_history,
     get_recent_review_runs,
@@ -101,6 +111,39 @@ class RankingContext:
     rankings: dict[date, tuple[list[PickRow], list[SignalRow], int | None]] = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class RankingInputs:
+    """Everything candidate scoring reads for one signal date, already loaded."""
+
+    as_of: date
+    signals: list[SignalRow]
+    latest_prices: dict[str, object]
+    snapshots: dict[str, object]
+    fade_history: dict[str, list]
+    weights: Weights
+
+
+@dataclass(frozen=True)
+class ScoreChange:
+    """Score components a reporting-only variant switches off; the default changes nothing."""
+
+    stretched_penalty: bool = True
+    technical_ceiling: float | None = None
+
+
+@dataclass(frozen=True)
+class ComparisonVariant:
+    """A reporting-only basket built from one session's ranking inputs.
+
+    ``build_basket`` receives the inputs, the operational ranking of the same
+    inputs, and the basket size. It must be pure: variants are never persisted.
+    """
+
+    name: str
+    description: str
+    build_basket: Callable[[Settings, RankingInputs, list[PickRow], int], list[PickRow]]
+
+
 # Why the LLM shadow arm did not call the model for a publication (issue #66).
 LLM_SKIP_DRY_RUN = "dry_run"
 LLM_SKIP_EMPTY_BASKET = "empty_basket"
@@ -146,6 +189,10 @@ class LlmShadowRun:
         self.skip_reason = reason
         self.skip_detail = detail
         self.record = None
+
+# Snapshot dates read for the signal components and for fade-then-rechase.
+SIGNAL_HISTORY_BARS = 10
+FADE_HISTORY_BARS = 4
 
 MARKET_CONTEXT_NOTES = {
     date(2026, 5, 21): "political_shock_session",
@@ -333,7 +380,10 @@ def published_signal_window(settings: Settings, as_of: date) -> SignalWindowCove
 
 
 def build_signals(settings: Settings, as_of: date) -> list[SignalRow]:
-    price_rows = get_recent_price_history(settings, as_of, bars=10)
+    return _signals_from_history(settings, as_of, get_recent_price_history(settings, as_of, bars=SIGNAL_HISTORY_BARS))
+
+
+def _signals_from_history(settings: Settings, as_of: date, price_rows: list) -> list[SignalRow]:
     grouped_prices = group_bars_by_ticker(price_rows)
     signals: list[SignalRow] = []
     for ticker, history in grouped_prices.items():
@@ -536,13 +586,29 @@ def _compute_ranked_candidate_rows(
     weights = _ranking_weights(settings, as_of)
     latest_prices = {bar.ticker: bar for bar in get_prices_for_date(settings, as_of)}
     snapshots = {item.ticker: item for item in get_market_snapshots_for_date(settings, as_of)}
-    history_by_ticker = group_bars_by_ticker(get_recent_price_history(settings, as_of, bars=4))
+    fade_history = group_bars_by_ticker(get_recent_price_history(settings, as_of, bars=FADE_HISTORY_BARS))
+    inputs = RankingInputs(as_of, signals, latest_prices, snapshots, fade_history, weights)
+    return _rank_inputs(settings, inputs), signals, snapshot_id
+
+
+def _rank_inputs(
+    settings: Settings,
+    inputs: RankingInputs,
+    change: ScoreChange = ScoreChange(),
+) -> list[PickRow]:
+    """Score and order candidates; the operational ranking always uses the default ``change``."""
+    as_of = inputs.as_of
+    weights = inputs.weights
+    latest_prices = inputs.latest_prices
+    snapshots = inputs.snapshots
     reduced_breadth = weak_market_breadth(settings, list(latest_prices.values()))
     ranked: list[PickRow] = []
-    for base_signal in signals:
+    for base_signal in inputs.signals:
         snapshot = snapshots.get(base_signal.ticker)
         latest_price = latest_prices.get(base_signal.ticker)
-        if not passes_risk_filter(settings, base_signal, as_of, latest_price=latest_price):
+        # No row in this exact snapshot: never let the filter look the price up by date,
+        # which could read a later re-import during a replay (#65).
+        if latest_price is None or not passes_risk_filter(settings, base_signal, as_of, latest_price=latest_price):
             continue
         technical_adjustment = compute_technical_adjustment(snapshot)
         quality_adjustment = compute_quality_adjustment(snapshot, latest_price)
@@ -556,8 +622,11 @@ def _compute_ranked_candidate_rows(
                 technical=technical_adjustment,
                 liquidity=base_signal.liquidity,
             ),
-            compute_setup_penalty(snapshot, latest_price),
+            compute_setup_penalty(snapshot, latest_price, include_stretched=change.stretched_penalty),
         )
+        # After the penalty cap above, which must keep reading the uncapped label boost.
+        if change.technical_ceiling is not None:
+            technical_adjustment = min(technical_adjustment, change.technical_ceiling)
         signal = SignalRow(
             ticker=base_signal.ticker,
             date=base_signal.date,
@@ -578,7 +647,7 @@ def _compute_ranked_candidate_rows(
         score = apply_fade_then_rechase_penalty(
             settings,
             score,
-            prior_close_returns_pct(history_by_ticker.get(base_signal.ticker, []), as_of),
+            prior_close_returns_pct(inputs.fade_history.get(base_signal.ticker, []), as_of),
             reduced_breadth,
         )
         score = max(score - market_context_score_penalty(as_of, snapshot), 0.0)
@@ -612,7 +681,7 @@ def _compute_ranked_candidate_rows(
         ),
         reverse=True,
     )
-    return ranked, signals, snapshot_id
+    return ranked
 
 
 def rank_candidates(
@@ -1504,9 +1573,167 @@ def bucketed_strategy_comparison_output(
             "score_ranked_only": sorted(score_tickers - bucketed_tickers),
             "bucketed_only": sorted(bucketed_tickers - score_tickers),
         },
+        "variant_comparison": _guarded_variant_comparison(settings, review_date, len(score_picks)),
         "selection_note": "Pilot comparison; persisted picks follow the current strategy_pilot selected_strategy.",
     }
     return json.dumps(payload, indent=2)
+
+
+def _unstretched_basket(
+    settings: Settings,
+    inputs: RankingInputs,
+    ranked: list[PickRow],
+    pick_count: int,
+) -> list[PickRow]:
+    change = ScoreChange(stretched_penalty=False, technical_ceiling=0.0)
+    return _rank_inputs(settings, inputs, change)[:pick_count]
+
+
+# Reporting-only baskets compared with the stored ones. Add a variant here; replay,
+# outcome scoring, and coverage reporting are shared.
+COMPARISON_VARIANTS = (
+    ComparisonVariant(
+        name="no_stretched_penalty_no_technical_boost",
+        description=(
+            "Score-ranked without the setup_penalty parts for weekly >= 20%, monthly >= 30%, and "
+            "daily >= 8% with weekly >= 15%, and with the technical boost capped at 0 (negative "
+            "technical adjustments stay). Every other score component is unchanged."
+        ),
+        build_basket=_unstretched_basket,
+    ),
+)
+VARIANT_WINDOW_SESSIONS = 20
+
+
+def _replay_inputs(settings: Settings, signal_date: date, snapshot_id: int | None) -> RankingInputs | None:
+    """Ranking inputs rebuilt from one exact signal snapshot, or None when unavailable."""
+    if snapshot_id is None:
+        return None
+    history, snapshots, history_dates = get_point_in_time_market_data(settings, snapshot_id, SIGNAL_HISTORY_BARS)
+    fade_dates = set(history_dates[:FADE_HISTORY_BARS])
+    if not history:
+        return None
+    return RankingInputs(
+        as_of=signal_date,
+        signals=_signals_from_history(settings, signal_date, history),
+        latest_prices={bar.ticker: bar for bar in history if bar.date == signal_date},
+        snapshots={item.ticker: item for item in snapshots},
+        fade_history=group_bars_by_ticker([bar for bar in history if bar.date in fade_dates]),
+        weights=_ranking_weights(settings, signal_date),
+    )
+
+
+def variant_comparison(settings: Settings, review_date: date, pick_count: int) -> dict[str, object]:
+    """Reporting-only variant baskets and their outcome stats (#65). Writes nothing.
+
+    Each reviewed session is re-ranked from its exact signal snapshot and scored only
+    from that review's stored ``candidate_outcomes``; reviews after ``review_date`` are
+    excluded. ``pick_count`` sizes the basket only when the session has no stored review.
+    """
+    signal_date = previous_trading_session(review_date)
+    stored = reviewed_sessions(
+        get_candidate_outcomes(
+            settings,
+            limit_sessions=VARIANT_WINDOW_SESSIONS,
+            # Next calendar day, not next session: a stored weekend review (136) is later data.
+            before_review_date=review_date + timedelta(days=1),
+        ),
+        get_published_pick_counts(settings),
+    )
+    replays: list[tuple[ReviewedSession, RankingInputs, list[PickRow]]] = []
+    skipped: list[str] = []
+    for session in stored:
+        inputs = _replay_inputs(settings, date.fromisoformat(session.signal_date), session.signal_snapshot_id)
+        if inputs is None or session.pick_count == 0:
+            skipped.append(session.signal_date)
+            continue
+        replays.append((session, inputs, _rank_inputs(settings, inputs)))
+    current_key = (signal_date.isoformat(), review_date.isoformat())
+    current: tuple[ReviewedSession | None, RankingInputs, list[PickRow]] | None = next(
+        (replay for replay in replays if (replay[0].signal_date, replay[0].review_date) == current_key),
+        None,
+    )
+    review_stored = get_review_run(settings, signal_date, review_date) is not None
+    if current is None and not review_stored:
+        inputs = _replay_inputs(settings, signal_date, get_latest_snapshot_id(settings, signal_date))
+        if inputs is not None:
+            current = (None, inputs, _rank_inputs(settings, inputs))
+
+    def entries_for(
+        variant: ComparisonVariant,
+        replay: tuple[ReviewedSession | None, RankingInputs, list[PickRow]],
+    ) -> list[dict[str, object]]:
+        session, inputs, ranked = replay
+        size = session.pick_count if session is not None else pick_count
+        ranks = {pick.ticker: rank for rank, pick in enumerate(ranked, start=1)}
+        return basket_entries(variant.build_basket(settings, inputs, ranked, size), ranks, session)
+
+    variants = []
+    for variant in COMPARISON_VARIANTS:
+        history = [(replay[0], entries_for(variant, replay)) for replay in replays]
+        variants.append(
+            {
+                "name": variant.name,
+                "description": variant.description,
+                "basket": entries_for(variant, current) if current is not None else [],
+                "history": outcome_stats(len(history), [entry["return"] for _, entries in history for entry in entries]),
+                "missing_outcome_picks": [
+                    {
+                        "signal_date": session.signal_date,
+                        "ticker": entry["ticker"],
+                        "operational_rank": entry["operational_rank"],
+                        "reason": entry["missing_outcome"],
+                    }
+                    for session, entries in history
+                    for entry in entries
+                    if entry["missing_outcome"] is not None
+                ],
+            }
+        )
+    sessions = [replay[0] for replay in replays]
+    return {
+        "reporting_only": True,
+        "signal_date": signal_date.isoformat(),
+        "review_date": review_date.isoformat(),
+        "outcome_status": (
+            "reviewed_evidence_unavailable"
+            if current is None and review_stored
+            else "signal_snapshot_unavailable"
+            if current is None
+            else "no_persisted_review"
+            if current[0] is None
+            else "reviewed"
+        ),
+        "window": {
+            "session_limit": VARIANT_WINDOW_SESSIONS,
+            "sessions": len(sessions),
+            "first_signal_date": sessions[0].signal_date if sessions else None,
+            "last_signal_date": sessions[-1].signal_date if sessions else None,
+            "skipped_signal_dates": skipped,
+            # Sessions whose stored ranks and scores today's operational scoring reproduces.
+            "replay_matched_sessions": sum(1 for session, _, ranked in replays if replay_matches(session, ranked)),
+        },
+        "stored_baskets": {
+            "score_ranked": stored_selection_stats(sessions, "selected_score_ranked"),
+            "bucketed": stored_selection_stats(sessions, "selected_bucketed"),
+        },
+        "variants": variants,
+        "note": (
+            "Reporting only; never feeds scoring, selection, weights, or the pilot. Outcomes come from "
+            "review-owned candidate_outcomes, which hold about the top 50 operational ranks: a pick without "
+            "a stored outcome is listed as missing and left out of win rate and average return. Returns run "
+            "previous close to close and include the overnight gap; no open-to-close return is captured for "
+            "variant picks."
+        ),
+    }
+
+
+def _guarded_variant_comparison(settings: Settings, review_date: date, pick_count: int) -> dict[str, object]:
+    # Evidence only, printed after `routine` has persisted everything; never stop the routine.
+    try:
+        return variant_comparison(settings, review_date, pick_count)
+    except Exception as exc:  # noqa: BLE001
+        return {"reporting_only": True, "outcome_status": "error", "error": f"{type(exc).__name__}: {exc}"}
 
 
 def universe_guardrail_output(settings: Settings) -> str:
@@ -2142,7 +2369,7 @@ def review_output(
             get_candidate_outcomes(
                 settings,
                 limit_sessions=20,
-                before_review_date=next_trading_session(review_date),
+                before_review_date=review_date + timedelta(days=1),
             )
         ),
         "adjustments": {
@@ -2150,6 +2377,9 @@ def review_output(
             "volume_weight": next_weights.volume_weight,
         },
     }
+    if dry_run:
+        # `routine` prints this beside the score-ranked vs bucketed comparison instead.
+        payload["variant_comparison"] = variant_comparison(settings, review_date, effective_pick_count)
     return json.dumps(payload, indent=2)
 
 

@@ -1511,14 +1511,14 @@ def get_candidate_outcomes(
         where = "WHERE review_date < ?"
         params.append(before_review_date.isoformat())
     params.append(limit_sessions)
-    # Read-only reporting column: the signal-day move from the exact signal snapshot.
+    # Read-only reporting columns: the review's exact signal snapshot and its signal-day move.
     # review_runs.id and market_snapshots (snapshot_id, ticker) are primary keys, so the
     # LEFT JOINs cannot duplicate candidate rows; missing links yield NULL.
     with connect(settings) as conn:
         return list(
             conn.execute(
                 f"""
-                SELECT co.*, ms.daily_change_pct AS signal_daily_change_pct
+                SELECT co.*, rr.signal_snapshot_id, ms.daily_change_pct AS signal_daily_change_pct
                 FROM candidate_outcomes co
                 LEFT JOIN review_runs rr
                     ON rr.id = co.review_run_id
@@ -2598,6 +2598,32 @@ def get_recent_price_history(settings: Settings, as_of: date, bars: int) -> list
     return get_prices_between(settings, start_date, as_of)
 
 
+def _market_snapshot(row: sqlite3.Row) -> MarketSnapshot:
+    return MarketSnapshot(
+        date=date.fromisoformat(row["date"]),
+        ticker=row["ticker"],
+        company_name=row["company_name"],
+        last_price=row["last_price"],
+        high_price=row["high_price"],
+        low_price=row["low_price"],
+        daily_change_pct=row["daily_change_pct"],
+        volume=row["volume"],
+        weekly_perf_pct=row["weekly_perf_pct"],
+        monthly_perf_pct=row["monthly_perf_pct"],
+        ytd_perf_pct=row["ytd_perf_pct"],
+        yearly_perf_pct=row["yearly_perf_pct"],
+        technical_hourly=row["technical_hourly"],
+        technical_daily=row["technical_daily"],
+        technical_weekly=row["technical_weekly"],
+        technical_monthly=row["technical_monthly"],
+        avg_volume_3m=row["avg_volume_3m"],
+        market_cap=row["market_cap"],
+        beta=row["beta"],
+        revenue=row["revenue"],
+        pe_ratio=row["pe_ratio"],
+    )
+
+
 def get_market_snapshots_for_date(settings: Settings, target_date: date) -> list[MarketSnapshot]:
     snapshot_id = get_latest_snapshot_id(settings, target_date)
     if snapshot_id is None:
@@ -2614,32 +2640,76 @@ def get_market_snapshots_for_date(settings: Settings, target_date: date) -> list
                 (snapshot_id,),
             )
         )
-    return [
-        MarketSnapshot(
-            date=date.fromisoformat(row["date"]),
-            ticker=row["ticker"],
-            company_name=row["company_name"],
-            last_price=row["last_price"],
-            high_price=row["high_price"],
-            low_price=row["low_price"],
-            daily_change_pct=row["daily_change_pct"],
-            volume=row["volume"],
-            weekly_perf_pct=row["weekly_perf_pct"],
-            monthly_perf_pct=row["monthly_perf_pct"],
-            ytd_perf_pct=row["ytd_perf_pct"],
-            yearly_perf_pct=row["yearly_perf_pct"],
-            technical_hourly=row["technical_hourly"],
-            technical_daily=row["technical_daily"],
-            technical_weekly=row["technical_weekly"],
-            technical_monthly=row["technical_monthly"],
-            avg_volume_3m=row["avg_volume_3m"],
-            market_cap=row["market_cap"],
-            beta=row["beta"],
-            revenue=row["revenue"],
-            pe_ratio=row["pe_ratio"],
-        )
-        for row in rows
-    ]
+    return [_market_snapshot(row) for row in rows]
+
+
+def get_point_in_time_market_data(
+    settings: Settings,
+    snapshot_id: int,
+    bars: int,
+) -> tuple[list[PriceBar], list[MarketSnapshot], list[date]]:
+    """Price history, market rows, and newest-first history dates as they stood when ``snapshot_id`` was the newest import.
+
+    The signal date reads exactly ``snapshot_id``. Each earlier date reads its latest
+    operational snapshot with a lower id, so later re-imports, repairs, and any later
+    date never enter. Empty when the snapshot is unknown or not operational. Read-only.
+    """
+    with connect(settings) as conn:
+        history_rows = conn.execute(
+            f"""
+            SELECT MAX(id) AS id, snapshot_date
+            FROM snapshot_runs
+            WHERE id <= ?
+              AND snapshot_date <= (SELECT snapshot_date FROM snapshot_runs WHERE id = ?)
+              AND {_OPERATIONAL_SNAPSHOT_SQL}
+            GROUP BY snapshot_date
+            ORDER BY snapshot_date DESC
+            LIMIT ?
+            """,
+            (snapshot_id, snapshot_id, bars),
+        ).fetchall()
+        history_ids = [int(row["id"]) for row in history_rows]
+        if snapshot_id not in history_ids:
+            return [], [], []
+        placeholders = ",".join("?" for _ in history_ids)
+        price_rows = conn.execute(
+            f"""
+            SELECT ticker, date, open_price, close_price, volume
+            FROM stocks
+            WHERE snapshot_id IN ({placeholders})
+            ORDER BY ticker, date
+            """,
+            history_ids,
+        ).fetchall()
+        market_rows = conn.execute(
+            "SELECT * FROM market_snapshots WHERE snapshot_id = ? ORDER BY company_name",
+            (snapshot_id,),
+        ).fetchall()
+    return (
+        [
+            PriceBar(
+                ticker=row["ticker"],
+                date=date.fromisoformat(row["date"]),
+                open_price=row["open_price"],
+                close_price=row["close_price"],
+                volume=row["volume"],
+            )
+            for row in price_rows
+        ],
+        [_market_snapshot(row) for row in market_rows],
+        [date.fromisoformat(row["snapshot_date"]) for row in history_rows],
+    )
+
+
+def get_published_pick_counts(settings: Settings) -> dict[int, int]:
+    """Operational basket size per signal snapshot, including picks that never got a price."""
+    with connect(settings) as conn:
+        return {
+            int(row["snapshot_id"]): int(row["pick_count"])
+            for row in conn.execute(
+                "SELECT snapshot_id, COUNT(*) AS pick_count FROM picks WHERE snapshot_id IS NOT NULL GROUP BY snapshot_id"
+            )
+        }
 
 
 LLM_STRATEGY_RUN_STATUSES = ("ok", "invalid", "error")
