@@ -1,4 +1,4 @@
-"""Outcome bookkeeping for reporting-only comparison variants (#65).
+"""Outcome bookkeeping for reporting-only basket comparisons (#65, #93).
 
 Pure functions over review-owned ``candidate_outcomes`` rows. Nothing here ranks,
 reads the database, or feeds selection. A pick without a stored outcome is always
@@ -11,6 +11,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 from stock_expert.constants import MIN_DAILY_WIN_RETURN
+from stock_expert.factor_evidence import mean_t_stat
 from stock_expert.models import PickRow
 
 # Why a variant pick has no stored outcome.
@@ -48,6 +49,61 @@ class ReviewedSession:
         """
         score_ranks = [int(row["candidate_rank"]) for row in self.rows if row["selected_score_ranked"]]
         return max(self.published_pick_count, sum(1 for row in self.rows if row["selected_bucketed"]), *score_ranks)
+
+
+@dataclass(frozen=True)
+class ReviewedBasket:
+    """One persisted review and its published basket, whether or not it can be rebuilt."""
+
+    review_run_id: int
+    signal_date: str
+    review_date: str
+    signal_snapshot_id: int | None
+    pick_count: int
+    buckets: Mapping[str, str]
+    returns: Mapping[str, float]
+    changed_after_review: bool = False
+
+    @property
+    def strategy(self) -> str:
+        return basket_strategy(self.buckets.values())
+
+
+def basket_strategy(selection_buckets: Iterable[str]) -> str:
+    return "score_ranked" if set(selection_buckets) <= {"score_ranked"} else "bucketed"
+
+
+def reviewed_baskets(rows: Iterable[object]) -> list[ReviewedBasket]:
+    """Group ``get_reviewed_basket_rows`` by review, keeping their order."""
+    grouped: dict[int, list[dict[str, object]]] = {}
+    for row in rows:
+        item = dict(row)
+        grouped.setdefault(int(item["review_run_id"]), []).append(item)
+    baskets = []
+    for owner, items in grouped.items():
+        first = items[0]
+        buckets = {str(item["ticker"]): str(item["selection_bucket"]) for item in items if item["ticker"] is not None}
+        returns = {str(item["ticker"]): float(item["return_pct"]) for item in items if item["return_pct"] is not None}
+        # Pre-pilot baskets can be republished after review. Then a reviewed pick is no longer
+        # stored, or a stored pick had a price at review time but no result.
+        changed = bool(buckets) and (
+            len(returns) != int(first["result_count"])
+            or any(item["return_pct"] is None and item["priced_at_review"] for item in items)
+        )
+        baskets.append(
+            ReviewedBasket(
+                review_run_id=owner,
+                signal_date=str(first["signal_date"]),
+                review_date=str(first["review_date"]),
+                signal_snapshot_id=int(first["signal_snapshot_id"]) if first["signal_snapshot_id"] is not None else None,
+                # The published count keeps picks that never got a review price.
+                pick_count=len(buckets) if buckets and not changed else int(first["pick_count"]),
+                buckets=buckets,
+                returns=returns,
+                changed_after_review=changed,
+            )
+        )
+    return baskets
 
 
 def reviewed_sessions(
@@ -91,8 +147,14 @@ def basket_entries(
     picks: Sequence[PickRow],
     operational_ranks: Mapping[str, int],
     session: ReviewedSession | None,
+    published_returns: Mapping[str, float] | None = None,
 ) -> list[dict[str, object]]:
-    """Variant picks with their stored outcome, or the reason there is none."""
+    """Variant picks with their stored outcome, or the reason there is none.
+
+    ``published_returns`` are the review's own pick results; they also cover published
+    picks ranked below the stored candidates.
+    """
+    published = published_returns or {}
     outcomes = session.outcomes if session is not None else {}
     entries: list[dict[str, object]] = []
     for pick in picks:
@@ -101,10 +163,10 @@ def basket_entries(
         missing = None
         if session is None:
             missing = MISSING_NO_REVIEW
-        elif outcome is None:
+        elif outcome is None and pick.ticker not in published:
             outside = rank is not None and rank > session.deepest_rank
             missing = MISSING_OUTSIDE_STORED if outside else MISSING_NO_OUTCOME
-        return_pct = float(outcome["return_pct"]) if outcome is not None else None
+        return_pct = float(outcome["return_pct"]) if outcome is not None else published.get(pick.ticker)
         entries.append(
             {
                 "ticker": pick.ticker,
@@ -147,3 +209,41 @@ def stored_selection_stats(sessions: Sequence[ReviewedSession], flag: str) -> di
         returns.extend(stored)
         returns.extend([None] * (session.pick_count - len(stored)))
     return outcome_stats(len(sessions), returns)
+
+
+def paired_basket_stats(
+    pairs: Sequence[tuple[Sequence[Mapping[str, object]], Sequence[Mapping[str, object]]]],
+) -> dict[str, object]:
+    """Session-level comparison of (base, alternative) baskets built for the same sessions.
+
+    Every basket must be fully scored; callers report incomplete sessions separately.
+    Each session counts once whatever its basket size.
+    """
+
+    def basket_mean(entries: Sequence[Mapping[str, object]]) -> float:
+        return sum(float(entry["return"]) for entry in entries) / len(entries)
+
+    def side(baskets: Sequence[Sequence[Mapping[str, object]]]) -> dict[str, object]:
+        returns = [float(entry["return"]) for entries in baskets for entry in entries]
+        wins = sum(1 for value in returns if value >= MIN_DAILY_WIN_RETURN)
+        means = [basket_mean(entries) for entries in baskets]
+        return {
+            "picks": len(returns),
+            "wins": wins,
+            "win_rate": round(wins / len(returns), 4) if returns else None,
+            "avg_session_return": round(sum(means) / len(means), 4) if means else None,
+        }
+
+    # Rounded per session so equal baskets are ties, not float noise.
+    differences = [round(basket_mean(alternative) - basket_mean(base), 6) for base, alternative in pairs]
+    mean, t_stat = mean_t_stat(differences)
+    return {
+        "sessions": len(pairs),
+        "base": side([base for base, _ in pairs]),
+        "alternative": side([alternative for _, alternative in pairs]),
+        "alternative_better": sum(1 for value in differences if value > 0),
+        "base_better": sum(1 for value in differences if value < 0),
+        "ties": sum(1 for value in differences if value == 0),
+        "mean_difference": round(mean, 4) if mean is not None else None,
+        "t_stat": round(t_stat, 2) if t_stat is not None else None,
+    }

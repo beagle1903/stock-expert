@@ -12,10 +12,14 @@ from stock_expert.benchmark import (
     universe_benchmark,
 )
 from stock_expert.comparison_variants import (
+    ReviewedBasket,
     ReviewedSession,
     basket_entries,
+    basket_strategy,
     outcome_stats,
+    paired_basket_stats,
     replay_matches,
+    reviewed_baskets,
     reviewed_sessions,
     stored_selection_stats,
 )
@@ -39,6 +43,7 @@ from stock_expert.database import (
     get_recent_price_history,
     get_recent_review_runs,
     get_review_run,
+    get_reviewed_basket_rows,
     get_signal_window_coverage,
     get_strategy_pilot_sessions,
     get_strategy_pilot_state,
@@ -1053,6 +1058,17 @@ def adaptive_default_pick_count(
     return int(adaptive_pick_exposure(settings, prices, before_review_date=before_review_date)["pick_count_cap"])
 
 
+def _rolling_top_three_averages(outcomes: list[object]) -> tuple[float, float] | None:
+    """(top 3, top 5) average returns when rolling evidence favours top 3, before the #43 gate."""
+    cutoff_analysis = rolling_candidate_diagnostics(outcomes)["cutoff_analysis"]
+    if cutoff_analysis["best_cutoff"] != "top_3":
+        return None
+    averages = {row["cutoff"]: row["avg_return"] for row in cutoff_analysis["cutoffs"]}
+    if averages["top_5"] < 0 and averages["top_3"] > averages["top_5"]:
+        return averages["top_3"], averages["top_5"]
+    return None
+
+
 def adaptive_pick_exposure(
     settings: Settings,
     prices: object,
@@ -1065,33 +1081,24 @@ def adaptive_pick_exposure(
         limit_sessions=20,
         before_review_date=before_review_date,
     )
-    diagnostics = rolling_candidate_diagnostics(outcomes)
-    cutoff_analysis = diagnostics["cutoff_analysis"]
-    if cutoff_analysis["best_cutoff"] != "top_3":
+    averages = _rolling_top_three_averages(outcomes)
+    if averages is None:
         return exposure
-    cutoff_rows = {row["cutoff"]: row for row in cutoff_analysis["cutoffs"]}
-    top_three = cutoff_rows.get("top_3")
-    top_five = cutoff_rows.get("top_5")
-    if top_three is None or top_five is None:
-        return exposure
-    if top_five["avg_return"] < 0 and top_three["avg_return"] > top_five["avg_return"]:
-        # #43: the best-cutoff signal alone is noise-driven; it may only shrink exposure
-        # once the minimum-evidence gate passes (docs/context/decisions.md).
-        gate = top_three_evidence_gate(outcomes)
-        if not gate["passed"]:
-            held = dict(exposure)
-            held["top_3_evidence_gate"] = gate
-            return held
-        adjusted = dict(exposure)
-        adjusted["top_3_evidence_gate"] = gate
-        adjusted["breadth_pick_count_cap"] = cap
-        adjusted["pick_count_cap"] = min(cap, 3)
-        adjusted["policy"] = "reduced_for_rolling_top_3" if cap > 3 else exposure["policy"]
-        adjusted["evidence_cutoff"] = "top_3"
-        adjusted["evidence_top_3_avg_return"] = top_three["avg_return"]
-        adjusted["evidence_top_5_avg_return"] = top_five["avg_return"]
-        return adjusted
-    return exposure
+    # #43: the best-cutoff signal alone is noise-driven; it may only shrink exposure
+    # once the minimum-evidence gate passes (docs/context/decisions.md).
+    gate = top_three_evidence_gate(outcomes)
+    if not gate["passed"]:
+        held = dict(exposure)
+        held["top_3_evidence_gate"] = gate
+        return held
+    adjusted = dict(exposure)
+    adjusted["top_3_evidence_gate"] = gate
+    adjusted["breadth_pick_count_cap"] = cap
+    adjusted["pick_count_cap"] = min(cap, 3)
+    adjusted["policy"] = "reduced_for_rolling_top_3" if cap > 3 else exposure["policy"]
+    adjusted["evidence_cutoff"] = "top_3"
+    adjusted["evidence_top_3_avg_return"], adjusted["evidence_top_5_avg_return"] = averages
+    return adjusted
 
 
 def breadth_adjusted_pick_count(settings: Settings, prices: object) -> int:
@@ -1573,7 +1580,10 @@ def bucketed_strategy_comparison_output(
             "score_ranked_only": sorted(score_tickers - bucketed_tickers),
             "bucketed_only": sorted(bucketed_tickers - score_tickers),
         },
-        "variant_comparison": _guarded_variant_comparison(settings, review_date, len(score_picks)),
+        "variant_comparison": _guarded_report(
+            lambda: variant_comparison(settings, review_date, len(score_picks))
+        ),
+        "cap_comparison": _guarded_report(lambda: cap_comparison(settings, review_date, ranking_context)),
         "selection_note": "Pilot comparison; persisted picks follow the current strategy_pilot selected_strategy.",
     }
     return json.dumps(payload, indent=2)
@@ -1728,10 +1738,279 @@ def variant_comparison(settings: Settings, review_date: date, pick_count: int) -
     }
 
 
-def _guarded_variant_comparison(settings: Settings, review_date: date, pick_count: int) -> dict[str, object]:
+# From this signal date rolling top 3 could cap a basket only after passing the #43 gate.
+TOP_THREE_GATE_START = date(2026, 12, 21)
+CAP_REASONS = ("weak_breadth_cap_2", "weak_breadth_cap_3", "rolling_top_3")
+
+
+@dataclass(frozen=True)
+class CappedSession:
+    """One capped session with the capped and full-size baskets, or why there are none."""
+
+    basket: ReviewedBasket
+    cap_reason: str | None = None
+    advancer_ratio: float | None = None
+    scoring: str | None = None
+    not_rebuilt: str | None = None
+    capped: tuple[dict[str, object], ...] = ()
+    full: tuple[dict[str, object], ...] = ()
+
+    @property
+    def missing(self) -> list[dict[str, object]]:
+        return [
+            {"ticker": entry["ticker"], "reason": entry["missing_outcome"]}
+            for entry in self.full
+            if entry["missing_outcome"] is not None
+        ]
+
+
+def _known_scoring_rules(settings: Settings) -> tuple[tuple[str, Settings], ...]:
+    """Operational scoring rules that stored rankings may come from, newest first."""
+    return (
+        ("current", settings),
+        # Reviews up to 2026-09-16 predate the fade-then-rechase penalty (#21).
+        (
+            "before_fade_then_rechase",
+            replace(settings, fade_then_rechase_penalty=0.0, fade_then_rechase_breadth_extra=0.0),
+        ),
+    )
+
+
+def _reproduced_ranking(
+    settings: Settings,
+    inputs: RankingInputs,
+    session: ReviewedSession,
+) -> tuple[str, list[PickRow]] | None:
+    """The full ranking under the rule that reproduces every stored rank and score, or None.
+
+    Stored candidates stop at rank 50 and hold no liquidity, so baskets come from this
+    replay of the exact snapshot rather than from the stored rows.
+    """
+    for name, rules in _known_scoring_rules(settings):
+        ranked = _rank_inputs(rules, inputs)
+        if replay_matches(session, ranked):
+            return name, ranked
+    return None
+
+
+def _cap_reason(
+    settings: Settings,
+    signal_date: date,
+    breadth: dict[str, object],
+    pick_count: int,
+) -> str | None:
+    """Why a basket was capped at ``pick_count``, from evidence before its session."""
+    breadth_cap = int(breadth["pick_count_cap"])
+    if breadth_cap < settings.default_pick_count:
+        return f"weak_breadth_cap_{breadth_cap}" if pick_count == breadth_cap else None
+    if pick_count != 3:
+        return None
+    outcomes = get_candidate_outcomes(settings, limit_sessions=20, before_review_date=signal_date)
+    if _rolling_top_three_averages(outcomes) is None:
+        return None
+    if signal_date >= TOP_THREE_GATE_START and not top_three_evidence_gate(outcomes)["passed"]:
+        return None
+    return "rolling_top_3"
+
+
+def _rebuild_capped_session(
+    settings: Settings,
+    basket: ReviewedBasket,
+    session: ReviewedSession | None,
+) -> CappedSession:
+    signal_date = date.fromisoformat(basket.signal_date)
+    inputs = _replay_inputs(settings, signal_date, basket.signal_snapshot_id)
+    if inputs is None:
+        return CappedSession(basket, not_rebuilt="signal_snapshot_unavailable")
+    breadth = market_breadth_exposure(settings, inputs.latest_prices.values())
+    known = CappedSession(
+        basket,
+        cap_reason=_cap_reason(settings, signal_date, breadth, basket.pick_count),
+        advancer_ratio=breadth["advancer_ratio"],
+    )
+    if basket.changed_after_review:
+        return replace(known, not_rebuilt="published_basket_changed_after_review")
+    if session is None:
+        return replace(known, not_rebuilt="no_candidate_outcomes")
+    if known.cap_reason is None:
+        return replace(known, not_rebuilt="cap_reason_unknown")
+    reproduced = _reproduced_ranking(settings, inputs, session)
+    if reproduced is None:
+        return replace(known, not_rebuilt="stored_ranking_not_reproduced")
+    scoring, ranked = reproduced
+    capped = _strategy_baskets(ranked, inputs.snapshots, basket.pick_count)[basket.strategy]
+    if {pick.ticker: pick.selection_bucket for pick in capped} != basket.buckets:
+        return replace(known, not_rebuilt="published_basket_not_reproduced")
+    full = _strategy_baskets(ranked, inputs.snapshots, settings.default_pick_count)[basket.strategy]
+    ranks = {pick.ticker: rank for rank, pick in enumerate(ranked, start=1)}
+    return replace(
+        known,
+        scoring=scoring,
+        capped=tuple(basket_entries(capped, ranks, session, basket.returns)),
+        full=tuple(basket_entries(full, ranks, session, basket.returns)),
+    )
+
+
+def _unreviewed_cap_session(
+    settings: Settings,
+    signal_date: date,
+    ranking_context: RankingContext | None,
+) -> dict[str, object]:
+    """Regenerated baskets for a session without a persisted review: shown, never scored."""
+    picks = generate_picks(settings, signal_date, dry_run=True, ranking_context=ranking_context)
+    if not picks:
+        return {"status": "no_picks"}
+    strategy = basket_strategy(pick.selection_bucket for pick in picks)
+    current: dict[str, object] = {"status": "not_capped", "strategy": strategy, "pick_count": len(picks)}
+    if len(picks) >= settings.default_pick_count:
+        return current
+    ranked, _, _ = _ranked_candidate_rows(settings, signal_date, ranking_context)
+    snapshots = {item.ticker: item for item in get_market_snapshots_for_date(settings, signal_date)}
+    breadth = market_breadth_exposure(settings, get_prices_for_date(settings, signal_date))
+    ranks = {pick.ticker: rank for rank, pick in enumerate(ranked, start=1)}
+    full = _strategy_baskets(ranked, snapshots, settings.default_pick_count)[strategy]
+    return {
+        **current,
+        "status": "no_persisted_review",
+        "cap_reason": _cap_reason(settings, signal_date, breadth, len(picks)),
+        "advancer_ratio": breadth["advancer_ratio"],
+        "scoring": "current",
+        "capped": basket_entries(picks, ranks, None),
+        "full": basket_entries(full, ranks, None),
+    }
+
+
+def _reviewed_cap_session(basket: ReviewedBasket, rebuilt: CappedSession | None) -> dict[str, object]:
+    current: dict[str, object] = {"strategy": basket.strategy, "pick_count": basket.pick_count}
+    if rebuilt is None:
+        return {"status": "not_capped" if basket.pick_count else "no_picks", **current}
+    current.update(cap_reason=rebuilt.cap_reason, advancer_ratio=rebuilt.advancer_ratio)
+    if rebuilt.not_rebuilt is not None:
+        return {"status": "not_rebuilt", "reason": rebuilt.not_rebuilt, **current}
+    return {
+        "status": "incomplete_outcomes" if rebuilt.missing else "scored",
+        **current,
+        "scoring": rebuilt.scoring,
+        "result": None if rebuilt.missing else _capped_vs_full([rebuilt]),
+        "capped": list(rebuilt.capped),
+        "full": list(rebuilt.full),
+    }
+
+
+def _capped_vs_full(sessions: list[CappedSession]) -> dict[str, object]:
+    stats = paired_basket_stats([(session.capped, session.full) for session in sessions])
+    return {
+        "capped": stats["base"],
+        "full": stats["alternative"],
+        "full_minus_capped": stats["mean_difference"],
+        "full_better": stats["alternative_better"],
+        "capped_better": stats["base_better"],
+        "ties": stats["ties"],
+        "t_stat": stats["t_stat"],
+    }
+
+
+def cap_comparison(
+    settings: Settings,
+    review_date: date,
+    ranking_context: RankingContext | None = None,
+) -> dict[str, object]:
+    """Reporting-only capped basket vs the same strategy's full-size basket (#93). Writes nothing.
+
+    Covers every review up to ``review_date``. A capped session is compared only when a
+    replay of its exact signal snapshot reproduces both the stored ranking and the
+    published basket; every other capped session is listed with its reason.
+    """
+    signal_date = previous_trading_session(review_date)
+    through = review_date + timedelta(days=1)
+    baskets = reviewed_baskets(get_reviewed_basket_rows(settings, review_date))
+    # Every stored session: SQLite reads a negative LIMIT as no limit.
+    outcomes = reviewed_sessions(get_candidate_outcomes(settings, limit_sessions=-1, before_review_date=through))
+    session_by_review = {session.review_run_id: session for session in outcomes}
+    capped = {
+        basket.review_run_id: _rebuild_capped_session(settings, basket, session_by_review.get(basket.review_run_id))
+        for basket in baskets
+        if 0 < basket.pick_count < settings.default_pick_count
+    }
+    current_basket = next(
+        (
+            basket
+            for basket in baskets
+            if (basket.signal_date, basket.review_date) == (signal_date.isoformat(), review_date.isoformat())
+        ),
+        None,
+    )
+    rebuilt = [session for session in capped.values() if session.not_rebuilt is None]
+    scored = [session for session in rebuilt if not session.missing]
+
+    def history_row(reason: str) -> dict[str, object]:
+        group = [session for session in scored if session.cap_reason == reason]
+        strategies: dict[str, int] = {}
+        for session in group:
+            strategies[session.basket.strategy] = strategies.get(session.basket.strategy, 0) + 1
+        return {
+            "cap_reason": reason,
+            "capped_sessions": sum(1 for session in capped.values() if session.cap_reason == reason),
+            "scored_sessions": len(group),
+            "strategies": strategies,
+            **_capped_vs_full(group),
+        }
+
+    return {
+        "reporting_only": True,
+        "signal_date": signal_date.isoformat(),
+        "review_date": review_date.isoformat(),
+        "full_pick_count": settings.default_pick_count,
+        "current": (
+            _reviewed_cap_session(current_basket, capped.get(current_basket.review_run_id))
+            if current_basket is not None
+            else _unreviewed_cap_session(settings, signal_date, ranking_context)
+        ),
+        "history": {
+            "reviewed_sessions": len(baskets),
+            "undersized_sessions": len(capped),
+            "rebuilt_sessions": len(rebuilt),
+            "scored_sessions": len(scored),
+            "by_cap_reason": [history_row(reason) for reason in CAP_REASONS],
+            "all_scored": _capped_vs_full(scored),
+            "not_rebuilt": [
+                {
+                    "signal_date": session.basket.signal_date,
+                    "review_date": session.basket.review_date,
+                    "pick_count": session.basket.pick_count,
+                    "cap_reason": session.cap_reason,
+                    "reason": session.not_rebuilt,
+                }
+                for session in capped.values()
+                if session.not_rebuilt is not None
+            ],
+            "incomplete_outcomes": [
+                {
+                    "signal_date": session.basket.signal_date,
+                    "review_date": session.basket.review_date,
+                    "cap_reason": session.cap_reason,
+                    "missing": session.missing,
+                }
+                for session in rebuilt
+                if session.missing
+            ],
+        },
+        "note": (
+            "Reporting only; never changes the cap, scoring, selection, weights, or the pilot. Average returns "
+            "weight each scored session equally; win rates pool picks. Sessions that were not rebuilt or lack a "
+            "stored outcome are left out, and that is not random: picks below about rank 50 have no outcome. The "
+            "stored basket confirms only the capped picks; the added picks come from replaying the signal snapshot. "
+            "Average return ignores the lower total exposure a "
+            "smaller basket is meant to give. CSV returns run previous close to close and include the overnight "
+            "gap. Small, non-contiguous samples; a t-stat near 2 on one of several groups can be chance."
+        ),
+    }
+
+
+def _guarded_report(build: Callable[[], dict[str, object]]) -> dict[str, object]:
     # Evidence only, printed after `routine` has persisted everything; never stop the routine.
     try:
-        return variant_comparison(settings, review_date, pick_count)
+        return build()
     except Exception as exc:  # noqa: BLE001
         return {"reporting_only": True, "outcome_status": "error", "error": f"{type(exc).__name__}: {exc}"}
 
@@ -2380,6 +2659,7 @@ def review_output(
     if dry_run:
         # `routine` prints this beside the score-ranked vs bucketed comparison instead.
         payload["variant_comparison"] = variant_comparison(settings, review_date, effective_pick_count)
+        payload["cap_comparison"] = _guarded_report(lambda: cap_comparison(settings, review_date, ranking_context))
     return json.dumps(payload, indent=2)
 
 
