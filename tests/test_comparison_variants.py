@@ -377,8 +377,14 @@ class VariantComparisonTests(unittest.TestCase):
 
     def test_a_stored_weekend_review_after_the_requested_date_is_excluded(self) -> None:
         self._review(self.settings)
-        before = variant_comparison(self.settings, NEXT_DATE, pick_count=5)
-        self.assertEqual(before["window"]["sessions"], 1)
+
+        def reported() -> tuple[object, object]:
+            review = json.loads(review_output(self.settings, NEXT_DATE, dry_run=True))
+            return review["variant_comparison"], review["rolling_candidate_diagnostics"]
+
+        before = reported()
+        self.assertEqual(before[0]["window"]["sessions"], 1)
+        self.assertEqual(before[1]["session_count"], 1)
         with connect(self.settings) as conn:
             rows = [dict(row) for row in conn.execute("SELECT * FROM candidate_outcomes")]
         persist_review_bundle(
@@ -392,7 +398,7 @@ class VariantComparisonTests(unittest.TestCase):
             candidate_outcomes=rows,
             signal_snapshot_id=get_latest_snapshot_id(self.settings, TRADE_DATE),
         )
-        self.assertEqual(variant_comparison(self.settings, NEXT_DATE, pick_count=5), before)
+        self.assertEqual(reported(), before)
 
     def test_printed_beside_the_comparison_and_in_dry_run_review_without_writes(self) -> None:
         persisted = json.loads(self._review(self.settings))

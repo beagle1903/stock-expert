@@ -2369,7 +2369,7 @@ def review_output(
             get_candidate_outcomes(
                 settings,
                 limit_sessions=20,
-                before_review_date=next_trading_session(review_date),
+                before_review_date=review_date + timedelta(days=1),
             )
         ),
         "adjustments": {
