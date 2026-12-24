@@ -275,6 +275,23 @@ class CapComparisonTests(unittest.TestCase):
         self.assertEqual((payload["current"]["status"], payload["current"]["pick_count"]), ("incomplete_outcomes", 3))
         self.assertEqual([row["ticker"] for row in payload["history"]["incomplete_outcomes"][0]["missing"]], published[:1])
 
+    def test_prices_the_review_did_not_read_never_mark_a_basket_as_changed(self) -> None:
+        # The unpriced pick has a price only in an older import or a non-operational Yahoo snapshot.
+        for source in ("daily_csv", "yahoo_ohlcv"):
+            with self.subTest(source=source):
+                settings = self._settings()
+                self._seed(settings, 2)
+                published = [pick.ticker for pick in generate_picks(settings, SIGNAL_DATE)]
+                extra = published[0]
+                persist_daily_snapshot(
+                    settings, TRADE_DATE, source, "data", [market_row(extra, TRADE_DATE)], [(extra, TRADE_DATE, 10.0, 11.0, 1_000_000.0)]
+                )
+                self._seed_review_day(settings, {extra})
+                review_output(settings, TRADE_DATE)
+                payload = cap_comparison(settings, TRADE_DATE)
+                self.assertEqual((payload["current"]["status"], payload["current"]["pick_count"]), ("incomplete_outcomes", 3))
+                self.assertEqual(payload["history"]["not_rebuilt"], [])
+
     def test_a_published_pick_below_the_stored_ranks_uses_its_review_result(self) -> None:
         self._seed(self.settings, 2)
         self._review(self.settings)

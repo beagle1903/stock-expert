@@ -2722,19 +2722,23 @@ def get_reviewed_basket_rows(settings: Settings, through_review_date: date) -> l
     with connect(settings) as conn:
         return list(
             conn.execute(
-                """
+                f"""
                 SELECT rr.id AS review_run_id, rr.as_of_date AS signal_date, rr.review_date,
                        rr.signal_snapshot_id, rr.pick_count,
                        p.ticker, p.selection_bucket, rp.return_pct,
                        (SELECT COUNT(*) FROM review_pick_results r WHERE r.review_run_id = rr.id) AS result_count,
                        rp.ticker IS NULL AND EXISTS (
                            SELECT 1
-                           FROM snapshot_runs sr
-                           CROSS JOIN stocks s  -- keeps this order: stocks is read by primary key
-                           WHERE sr.snapshot_date = rr.review_date
-                             AND s.snapshot_id = sr.id
-                             AND s.ticker = p.ticker
-                             AND datetime(sr.imported_at) <= datetime(rr.created_at)
+                           FROM stocks s
+                           WHERE s.ticker = p.ticker
+                             -- The operational snapshot the review priced picks from.
+                             AND s.snapshot_id = (
+                                 SELECT MAX(id)
+                                 FROM snapshot_runs
+                                 WHERE snapshot_date = rr.review_date
+                                   AND datetime(imported_at) <= datetime(rr.created_at)
+                                   AND {_OPERATIONAL_SNAPSHOT_SQL}
+                             )
                        ) AS priced_at_review
                 FROM review_runs rr
                 LEFT JOIN picks p
