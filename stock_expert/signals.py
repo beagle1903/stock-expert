@@ -151,7 +151,12 @@ def compute_fundamental_adjustment(snapshot: MarketSnapshot | None) -> float:
     return round(clamp(pe_boost + revenue_boost, -0.02, 0.04), 4)
 
 
-def compute_setup_penalty(snapshot: MarketSnapshot | None, latest_price: PriceBar | None) -> float:
+def compute_setup_penalty(
+    snapshot: MarketSnapshot | None,
+    latest_price: PriceBar | None,
+    include_stretched: bool = True,
+) -> float:
+    """Capped setup penalty; ``include_stretched=False`` is for reporting-only variants (#65)."""
     if snapshot is None:
         return 0.03
 
@@ -165,12 +170,13 @@ def compute_setup_penalty(snapshot: MarketSnapshot | None, latest_price: PriceBa
     if daily_technical < 0 and weekly_technical < 0:
         penalty += 0.02
 
-    if snapshot.weekly_perf_pct >= 20:
-        penalty += 0.015
-    if snapshot.monthly_perf_pct >= 30:
-        penalty += 0.015
-    if snapshot.daily_change_pct >= 8 and snapshot.weekly_perf_pct >= 15:
-        penalty += 0.02
+    if include_stretched:
+        if snapshot.weekly_perf_pct >= 20:
+            penalty += 0.015
+        if snapshot.monthly_perf_pct >= 30:
+            penalty += 0.015
+        if snapshot.daily_change_pct >= 8 and snapshot.weekly_perf_pct >= 15:
+            penalty += 0.02
 
     if snapshot.revenue <= 0:
         penalty += 0.025

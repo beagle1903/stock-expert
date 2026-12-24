@@ -1082,6 +1082,11 @@ class CliRoutineEndToEndTests(unittest.TestCase):
             exit_code, stdout, stderr = self._routine(self.DAY_TWO, "day2")
         self.assertEqual(exit_code, 0, stderr)
         self.assertEqual(reviews_seen_at_publication, [[(self.DAY_ONE, self.DAY_TWO)]])
+        # The reporting-only variant (#65) prints with the existing comparison.
+        self.assertLess(
+            stdout.index("Score-Ranked vs Bucketed Review Comparison:"),
+            stdout.index('"name": "no_stretched_penalty_no_technical_boost"'),
+        )
 
         review = self._rows("SELECT id, as_of_date, review_date, signal_snapshot_id, pick_count FROM review_runs")
         self.assertEqual(review, [(1, self.DAY_ONE, self.DAY_TWO, 1, 5)])
@@ -1152,6 +1157,7 @@ class CliRoutineEndToEndTests(unittest.TestCase):
         exit_code, stdout, stderr = self._run("review", "--date", self.DAY_TWO, "--dry-run")
         self.assertEqual(exit_code, 0, stderr)
         self.assertIn('"dry_run": true', stdout)
+        self.assertIn('"name": "no_stretched_penalty_no_technical_boost"', stdout)
         self.assertEqual(self._dump(), before_dry_run)
 
 
