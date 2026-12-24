@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
-from datetime import date
+from datetime import date, timedelta
 
 from stock_expert.benchmark import (
     benchmark_session,
@@ -1635,7 +1635,8 @@ def variant_comparison(settings: Settings, review_date: date, pick_count: int) -
         get_candidate_outcomes(
             settings,
             limit_sessions=VARIANT_WINDOW_SESSIONS,
-            before_review_date=next_trading_session(review_date),
+            # Next calendar day, not next session: a stored weekend review (136) is later data.
+            before_review_date=review_date + timedelta(days=1),
         ),
         get_published_pick_counts(settings),
     )

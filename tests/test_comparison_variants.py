@@ -17,7 +17,7 @@ from unittest.mock import patch
 from stock_expert import services
 from stock_expert.comparison_variants import basket_entries, outcome_stats, reviewed_sessions, stored_selection_stats
 from stock_expert.config import Settings
-from stock_expert.database import connect, get_latest_snapshot_id, init_db, insert_weights, persist_daily_snapshot
+from stock_expert.database import connect, get_latest_snapshot_id, init_db, insert_weights, persist_daily_snapshot, persist_review_bundle
 from stock_expert.models import MarketSnapshot, PickRow, PriceBar, Weights
 from stock_expert.services import (
     ComparisonVariant,
@@ -374,6 +374,25 @@ class VariantComparisonTests(unittest.TestCase):
 
         self.assertEqual(variant_comparison(self.settings, TRADE_DATE, pick_count=5), before)
         self.assertEqual(variant_comparison(self.settings, NEXT_DATE, pick_count=5)["window"]["sessions"], 2)
+
+    def test_a_stored_weekend_review_after_the_requested_date_is_excluded(self) -> None:
+        self._review(self.settings)
+        before = variant_comparison(self.settings, NEXT_DATE, pick_count=5)
+        self.assertEqual(before["window"]["sessions"], 1)
+        with connect(self.settings) as conn:
+            rows = [dict(row) for row in conn.execute("SELECT * FROM candidate_outcomes")]
+        persist_review_bundle(
+            self.settings,
+            as_of=TRADE_DATE,
+            review_date=date(2026, 11, 21),  # Saturday, like review 136
+            avg_return=0.0,
+            win_rate=0.0,
+            picks=[],
+            weights=Weights(date(2026, 11, 21), 0.5, 0.5),
+            candidate_outcomes=rows,
+            signal_snapshot_id=get_latest_snapshot_id(self.settings, TRADE_DATE),
+        )
+        self.assertEqual(variant_comparison(self.settings, NEXT_DATE, pick_count=5), before)
 
     def test_printed_beside_the_comparison_and_in_dry_run_review_without_writes(self) -> None:
         persisted = json.loads(self._review(self.settings))
