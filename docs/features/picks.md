@@ -16,6 +16,7 @@
 - Rolling candidate evidence available before the signal date can reduce default exposure to 3 picks when `top_3` is the best observed cutoff and top-5 average return is negative, and only if the minimum-evidence gate passes: at least 10 complete review-owned sessions, top 3 ahead of top 5 in at least 60% of them, and a mean per-session edge of at least 0.5 percentage points. A blocked switch keeps the breadth default and reports `top_3_evidence_gate` in the exposure JSON (issue #43, `docs/context/decisions.md`)
 - `routine` and `review --dry-run` compare each capped basket with the same strategy's full 5-pick basket and report the history by cap reason. This is reporting only and never changes the cap (GitHub issue #93, `docs/features/review.md`)
 - Bucketed selection composes 2 `core_momentum`, 2 `breakout_technical`, and 1 `coverage_recovery`, with score-ordered fill when a bucket lacks enough eligible names
+- `routine` and `review --dry-run` also rebuild that basket with 1/2/2 and 0/3/2 slots and compare them with 2/2/1 at the same basket size. Only the slot counts (`BucketSlots`) differ. This is reporting only; `OPERATIONAL_BUCKET_SLOTS` stays 2/2/1, and changing it goes through the pilot rules (GitHub issue #91, `docs/features/review.md`)
 - Both breadth-matched baskets and the operational picks are published in one transaction for every pilot-eligible normal pick run
 - Signal dates before the pilot start remain score-ranked and do not enter pilot evidence
 - Once a pilot session is reviewed, its signal-time basket membership is immutable

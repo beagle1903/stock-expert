@@ -42,6 +42,19 @@
   - Returns run previous close to close and include the overnight gap; `open_close_returns` is not widened to variant picks.
   - Baseline (copy of the live DB, reviews up to 2026-12-21, 20 sessions, 77 picks each): variant 15 wins (19.5%), -0.48% average; score-ranked 10 (13.0%), -1.09%; bucketed 10 of 73 evaluated (13.7%), -0.69%. The baskets differ in 17 picks, so this is weak evidence, and every average is negative. Capping the technical boost alone gives the same 15 wins (-0.42%); removing the stretched parts alone gives 12 (-0.83%).
   - To add a variant, append a `ComparisonVariant` to `COMPARISON_VARIANTS` in `stock_expert/services.py`; its `build_basket` gets the replayed inputs, the operational ranking, and the basket size. Any operational switch still goes through the pilot rules.
+- Slot allocations (GitHub issue #91): `variant_comparison` also holds `bucket_slots_current` (2 core_momentum / 2 breakout_technical / 1 coverage_recovery, the control), `bucket_slots_1_2_2`, and `bucket_slots_0_3_2`. They call the operational bucketed selection with other slot counts; conditions, fill order, and score fill are the same, so a core name can still enter through another bucket or score fill. Reporting only, like every variant.
+  - Capped baskets: both sides use the session's published basket size, and the cap stops the same fill order early, as it does operationally. At 2 picks that is 2 core (current), 1 core + 1 breakout (1/2/2), or 2 breakout (0/3/2). A capped session therefore tests only the first slots, so `paired` reports `full_size` and `capped` sessions separately beside `all_sizes`.
+  - `paired` compares with the control session by session (`paired_basket_stats`): equal weight per session, and only sessions where every pick in both baskets has a stored outcome. `left_out_sessions` lists the rest with the tickers. `history` keeps all sessions and reports coverage.
+  - One report shares its snapshot replays between `variant_comparison` and `cap_comparison` (`SnapshotReplays`), so a session used by both is replayed once.
+  - Baseline (copy of the live DB, reviews up to 2026-12-24). Printed 20-session window: current 11 wins in 71 evaluated picks (-0.75%), 1/2/2 11 in 69 (-0.77%), 0/3/2 12 in 65 (-0.10%). One-off run over the 57 rebuilt sessions since 2026-07-30:
+
+    | Allocation | Picks with outcome | Wins | Avg pick return | Paired sessions | Mean difference | Paired t |
+    |---|---|---|---|---|---|---|
+    | 2/2/1 (current) | 199 of 218 | 46 (23.1%) | +0.32% | | | |
+    | 1/2/2 | 191 of 218 | 43 (22.5%) | +0.30% | 37 | -0.23 pp | -0.67 |
+    | 0/3/2 | 184 of 218 | 48 (26.1%) | +0.91% | 36 | +0.15 pp | 0.36 |
+
+    Neither allocation is shown to be better. The missing outcomes matter: they are deep-ranked picks, and about a third of sessions drop out of the pairs. Filling them from review-date snapshot prices (a one-off check the tool never does) moves 0/3/2 to +0.81 pp (t 2.15, 56 sessions) and leaves 1/2/2 near zero (t 0.24). The allocations were chosen after seeing this history, so even that is partly in-sample; only new sessions can confirm it.
 - Cap comparison (GitHub issue #93): `routine` (inside the score-ranked vs bucketed comparison JSON) and `review --dry-run` print `cap_comparison`, the capped operational basket next to the same strategy's full `default_pick_count` (5) basket. It is reporting only: a persisted `review` payload does not carry it, nothing is stored, and the cap, scores, selection, weights, and pilot never read it.
   - `current` is the requested session. `history` covers every review up to the review date, split into `weak_breadth_cap_2`, `weak_breadth_cap_3`, and `rolling_top_3`, with session and pick counts, wins, average session return, the paired difference, how many sessions each side won, and a paired t-stat.
   - Baskets come from the real selection code over a replay of the review's exact `signal_snapshot_id`. `candidate_outcomes` holds only about the top 50 ranks and no liquidity, so it cannot supply the breakout bucket's `liquidity >= 1.0` condition or deeper picks; the replay recomputes both from the snapshot.
@@ -59,7 +72,7 @@
     | All | 34 | -0.45% | -0.09% | 21 of 34 | 0.88 |
 
     This does not show that the cap hurts or helps. Issue #93's earlier estimate (57 sessions, t about 1.8) most likely sized baskets by the stored bucketed flags, which miss picks below rank 50: 71 baskets have fewer than 5 flagged picks, but 31 of them were published with all 5.
-  - `paired_basket_stats` in `stock_expert/comparison_variants.py` and `_reproduced_ranking` in `stock_expert/services.py` take any pair of baskets or any reviewed session, so issue #91 can reuse them.
+  - `paired_basket_stats` in `stock_expert/comparison_variants.py` and `_reproduced_ranking` in `stock_expert/services.py` take any pair of baskets or any reviewed session.
 - `routine` mutates the prior-session review before current picks but retains the operator-facing picks-then-review display order
 - The dashboard exposes a persisted review history ordered by review id, and selecting a prior signal date loads that review's immutable pick outcomes by id; compact date navigation and a bounded list avoid pushing selected outcomes below a long history
 - New persisted reviews atomically store their ordered missed movers in `review_missed_mover_results`, including actionability, classification reason, realized return, candidate rank, selection note, signal components, boosts, and setup penalty.

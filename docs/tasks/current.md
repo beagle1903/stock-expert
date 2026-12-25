@@ -70,6 +70,12 @@
 
 ## Active Enhancement
 
+- GitHub issue #91 (bucket slot allocations) is on
+  `claude/bucket-allocation-variants-a4d558`: `variant_comparison` in
+  `routine` and `review --dry-run` adds reporting-only 1/2/2 and 0/3/2
+  baskets, paired with the operational 2/2/1. Selection is unchanged. See
+  `docs/features/review.md`.
+
 - GitHub issue #93 (capped vs full 5-pick basket) is on
   `claude/issue-93-cap-comparison-270bed`: `routine` and `review --dry-run`
   print a reporting-only `cap_comparison` with history by cap reason. The

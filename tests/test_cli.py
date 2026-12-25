@@ -1087,6 +1087,9 @@ class CliRoutineEndToEndTests(unittest.TestCase):
             stdout.index("Score-Ranked vs Bucketed Review Comparison:"),
             stdout.index('"name": "no_stretched_penalty_no_technical_boost"'),
         )
+        # So do the alternative bucket slot allocations (#91).
+        for name in ("bucket_slots_current", "bucket_slots_1_2_2", "bucket_slots_0_3_2"):
+            self.assertIn(f'"name": "{name}"', stdout)
         # So does the capped vs full-size basket comparison (#93).
         self.assertLess(
             stdout.index("Score-Ranked vs Bucketed Review Comparison:"),
