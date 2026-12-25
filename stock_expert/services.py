@@ -1682,7 +1682,7 @@ def _replay_inputs(settings: Settings, signal_date: date, snapshot_id: int | Non
 class SnapshotReplays:
     """Replayed inputs and current-rule rankings, shared by the comparisons of one report.
 
-    Create one per report and drop it afterwards, so it never serves state from before a write.
+    Create one per report, with that report's settings, and drop it afterwards, so it never serves state from before a write.
     """
 
     def __init__(self, settings: Settings) -> None:

@@ -18,7 +18,7 @@ from unittest.mock import patch
 
 from stock_expert import services
 from stock_expert.config import Settings
-from stock_expert.database import connect, init_db, persist_daily_snapshot
+from stock_expert.database import connect, get_latest_snapshot_id, init_db, persist_daily_snapshot
 from stock_expert.models import PickRow
 from stock_expert.services import (
     OPERATIONAL_BUCKET_SLOTS,
@@ -282,6 +282,19 @@ class AllocationComparisonTests(unittest.TestCase):
                 payload = json.loads(report())
             self.assertEqual(replay.call_count, 1)
             self.assertEqual((payload["variant_comparison"], payload["cap_comparison"]), separate)
+
+    def test_shared_replays_keep_two_snapshots_of_one_date_apart(self) -> None:
+        self._reviewed(self.settings)
+        first = get_latest_snapshot_id(self.settings, SIGNAL_DATE)
+        self._seed_day(self.settings, SIGNAL_DATE, 1)
+        second = get_latest_snapshot_id(self.settings, SIGNAL_DATE)
+        self.assertNotEqual(first, second)
+        replays = services.SnapshotReplays(self.settings)
+        for snapshot_id in (first, second):
+            inputs = services._replay_inputs(self.settings, SIGNAL_DATE, snapshot_id)
+            self.assertEqual(replays.inputs(SIGNAL_DATE, snapshot_id), inputs)
+            self.assertEqual(replays.ranked(SIGNAL_DATE, snapshot_id), services._rank_inputs(self.settings, inputs))
+        self.assertNotEqual(replays.ranked(SIGNAL_DATE, first), replays.ranked(SIGNAL_DATE, second))
 
 
 if __name__ == "__main__":
