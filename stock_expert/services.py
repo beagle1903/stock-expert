@@ -142,11 +142,25 @@ class ComparisonVariant:
 
     ``build_basket`` receives the inputs, the operational ranking of the same
     inputs, and the basket size. It must be pure: variants are never persisted.
+    ``paired_with`` names an earlier variant to compare with session by session.
     """
 
     name: str
     description: str
     build_basket: Callable[[Settings, RankingInputs, list[PickRow], int], list[PickRow]]
+    paired_with: str | None = None
+
+
+@dataclass(frozen=True)
+class BucketSlots:
+    """How many picks each bucket may take, in fill order; score order fills the rest."""
+
+    core_momentum: int
+    breakout_technical: int
+    coverage_recovery: int
+
+
+OPERATIONAL_BUCKET_SLOTS = BucketSlots(core_momentum=2, breakout_technical=2, coverage_recovery=1)
 
 
 # Why the LLM shadow arm did not call the model for a publication (issue #66).
@@ -481,7 +495,9 @@ def _select_bucketed_picks(
     ranked: list[PickRow],
     snapshots: dict[str, object],
     pick_count: int,
+    slots: BucketSlots = OPERATIONAL_BUCKET_SLOTS,
 ) -> list[PickRow]:
+    """Bucketed basket; only reporting-only variants (#91) pass other ``slots``."""
     selected: list[PickRow] = []
     selected_tickers: set[str] = set()
 
@@ -501,7 +517,7 @@ def _select_bucketed_picks(
         for pick in ranked
         if pick.momentum >= 0.85 and pick.volume >= 0.85 and pick.setup_penalty <= 0.03
     ]
-    add(core_candidates, "core_momentum", 2)
+    add(core_candidates, "core_momentum", slots.core_momentum)
 
     breakout_candidates = sorted(
         [
@@ -515,7 +531,7 @@ def _select_bucketed_picks(
         ),
         reverse=True,
     )
-    add(breakout_candidates, "breakout_technical", 2)
+    add(breakout_candidates, "breakout_technical", slots.breakout_technical)
 
     recovery_candidates = sorted(
         [
@@ -529,7 +545,7 @@ def _select_bucketed_picks(
         ),
         reverse=True,
     )
-    add(recovery_candidates, "coverage_recovery", 1)
+    add(recovery_candidates, "coverage_recovery", slots.coverage_recovery)
 
     add(ranked, "score_fill", pick_count)
     return selected[:pick_count]
@@ -1562,6 +1578,7 @@ def bucketed_strategy_comparison_output(
         ranking_context=ranking_context,
     )
     prices_by_ticker = {bar.ticker: bar for bar in get_prices_for_date(settings, review_date)}
+    replays = SnapshotReplays(settings)
     score_tickers = {pick.ticker for pick in score_picks}
     bucketed_tickers = {pick.ticker for pick in bucketed_picks}
     payload = {
@@ -1581,9 +1598,9 @@ def bucketed_strategy_comparison_output(
             "bucketed_only": sorted(bucketed_tickers - score_tickers),
         },
         "variant_comparison": _guarded_report(
-            lambda: variant_comparison(settings, review_date, len(score_picks))
+            lambda: variant_comparison(settings, review_date, len(score_picks), replays)
         ),
-        "cap_comparison": _guarded_report(lambda: cap_comparison(settings, review_date, ranking_context)),
+        "cap_comparison": _guarded_report(lambda: cap_comparison(settings, review_date, ranking_context, replays)),
         "selection_note": "Pilot comparison; persisted picks follow the current strategy_pilot selected_strategy.",
     }
     return json.dumps(payload, indent=2)
@@ -1599,6 +1616,31 @@ def _unstretched_basket(
     return _rank_inputs(settings, inputs, change)[:pick_count]
 
 
+def _bucket_slots_basket(slots: BucketSlots) -> Callable[[Settings, RankingInputs, list[PickRow], int], list[PickRow]]:
+    def build(settings: Settings, inputs: RankingInputs, ranked: list[PickRow], pick_count: int) -> list[PickRow]:
+        return _select_bucketed_picks(ranked, inputs.snapshots, pick_count, slots)
+
+    return build
+
+
+CURRENT_ALLOCATION = "bucket_slots_current"
+
+
+def _bucket_slots_variant(name: str, slots: BucketSlots, paired_with: str | None = None) -> ComparisonVariant:
+    return ComparisonVariant(
+        name=name,
+        description=(
+            f"Bucketed selection with up to {slots.core_momentum} core_momentum, {slots.breakout_technical} "
+            f"breakout_technical, and {slots.coverage_recovery} coverage_recovery slots"
+            + (". " if paired_with else " (the operational allocation, rebuilt as the paired control). ")
+            + "Bucket conditions, fill order, and score fill are the operational ones; a capped basket stops "
+            "filling at the same size."
+        ),
+        build_basket=_bucket_slots_basket(slots),
+        paired_with=paired_with,
+    )
+
+
 # Reporting-only baskets compared with the stored ones. Add a variant here; replay,
 # outcome scoring, and coverage reporting are shared.
 COMPARISON_VARIANTS = (
@@ -1611,6 +1653,10 @@ COMPARISON_VARIANTS = (
         ),
         build_basket=_unstretched_basket,
     ),
+    # Slot allocations (#91); each compares with the operational one at the same basket size.
+    _bucket_slots_variant(CURRENT_ALLOCATION, OPERATIONAL_BUCKET_SLOTS),
+    _bucket_slots_variant("bucket_slots_1_2_2", BucketSlots(1, 2, 2), CURRENT_ALLOCATION),
+    _bucket_slots_variant("bucket_slots_0_3_2", BucketSlots(0, 3, 2), CURRENT_ALLOCATION),
 )
 VARIANT_WINDOW_SESSIONS = 20
 
@@ -1633,13 +1679,72 @@ def _replay_inputs(settings: Settings, signal_date: date, snapshot_id: int | Non
     )
 
 
-def variant_comparison(settings: Settings, review_date: date, pick_count: int) -> dict[str, object]:
-    """Reporting-only variant baskets and their outcome stats (#65). Writes nothing.
+class SnapshotReplays:
+    """Replayed inputs and current-rule rankings, shared by the comparisons of one report.
+
+    Create one per report, with that report's settings, and drop it afterwards, so it never serves state from before a write.
+    """
+
+    def __init__(self, settings: Settings) -> None:
+        self._settings = settings
+        self._inputs: dict[tuple[date, int | None], RankingInputs | None] = {}
+        self._rankings: dict[tuple[date, int | None], list[PickRow]] = {}
+
+    def inputs(self, signal_date: date, snapshot_id: int | None) -> RankingInputs | None:
+        key = (signal_date, snapshot_id)
+        if key not in self._inputs:
+            self._inputs[key] = _replay_inputs(self._settings, signal_date, snapshot_id)
+        return self._inputs[key]
+
+    def ranked(self, signal_date: date, snapshot_id: int | None) -> list[PickRow]:
+        """Ranking under the current rules; only for a snapshot whose ``inputs`` exist."""
+        key = (signal_date, snapshot_id)
+        if key not in self._rankings:
+            self._rankings[key] = _rank_inputs(self._settings, self.inputs(signal_date, snapshot_id))
+        return self._rankings[key]
+
+
+def _paired_with_base(
+    settings: Settings,
+    base_name: str,
+    history: list[tuple[ReviewedSession, list[dict[str, object]]]],
+    base_history: list[tuple[ReviewedSession, list[dict[str, object]]]],
+) -> dict[str, object]:
+    """Paired stats against another variant over sessions where both baskets are fully scored."""
+    scored: list[tuple[list[dict[str, object]], list[dict[str, object]]]] = []
+    left_out = []
+    different = 0
+    for (session, entries), (_, base_entries) in zip(history, base_history, strict=True):
+        different += {entry["ticker"] for entry in entries} != {entry["ticker"] for entry in base_entries}
+        missing = sorted({str(e["ticker"]) for e in [*base_entries, *entries] if e["missing_outcome"] is not None})
+        if missing or not entries or len(entries) != len(base_entries):
+            left_out.append({"signal_date": session.signal_date, "missing_outcomes": missing})
+        else:
+            scored.append((base_entries, entries))
+    full = settings.default_pick_count
+    return {
+        "base": base_name,
+        "sessions_with_different_picks": different,
+        "all_sizes": paired_basket_stats(scored),
+        "full_size": paired_basket_stats([pair for pair in scored if len(pair[0]) >= full]),
+        "capped": paired_basket_stats([pair for pair in scored if len(pair[0]) < full]),
+        "left_out_sessions": left_out,
+    }
+
+
+def variant_comparison(
+    settings: Settings,
+    review_date: date,
+    pick_count: int,
+    snapshot_replays: SnapshotReplays | None = None,
+) -> dict[str, object]:
+    """Reporting-only variant baskets and their outcome stats (#65, #91). Writes nothing.
 
     Each reviewed session is re-ranked from its exact signal snapshot and scored only
     from that review's stored ``candidate_outcomes``; reviews after ``review_date`` are
     excluded. ``pick_count`` sizes the basket only when the session has no stored review.
     """
+    source = snapshot_replays or SnapshotReplays(settings)
     signal_date = previous_trading_session(review_date)
     stored = reviewed_sessions(
         get_candidate_outcomes(
@@ -1653,11 +1758,12 @@ def variant_comparison(settings: Settings, review_date: date, pick_count: int) -
     replays: list[tuple[ReviewedSession, RankingInputs, list[PickRow]]] = []
     skipped: list[str] = []
     for session in stored:
-        inputs = _replay_inputs(settings, date.fromisoformat(session.signal_date), session.signal_snapshot_id)
+        key = (date.fromisoformat(session.signal_date), session.signal_snapshot_id)
+        inputs = source.inputs(*key)
         if inputs is None or session.pick_count == 0:
             skipped.append(session.signal_date)
             continue
-        replays.append((session, inputs, _rank_inputs(settings, inputs)))
+        replays.append((session, inputs, source.ranked(*key)))
     current_key = (signal_date.isoformat(), review_date.isoformat())
     current: tuple[ReviewedSession | None, RankingInputs, list[PickRow]] | None = next(
         (replay for replay in replays if (replay[0].signal_date, replay[0].review_date) == current_key),
@@ -1665,9 +1771,10 @@ def variant_comparison(settings: Settings, review_date: date, pick_count: int) -
     )
     review_stored = get_review_run(settings, signal_date, review_date) is not None
     if current is None and not review_stored:
-        inputs = _replay_inputs(settings, signal_date, get_latest_snapshot_id(settings, signal_date))
+        key = (signal_date, get_latest_snapshot_id(settings, signal_date))
+        inputs = source.inputs(*key)
         if inputs is not None:
-            current = (None, inputs, _rank_inputs(settings, inputs))
+            current = (None, inputs, source.ranked(*key))
 
     def entries_for(
         variant: ComparisonVariant,
@@ -1679,8 +1786,10 @@ def variant_comparison(settings: Settings, review_date: date, pick_count: int) -
         return basket_entries(variant.build_basket(settings, inputs, ranked, size), ranks, session)
 
     variants = []
+    histories: dict[str, list[tuple[ReviewedSession, list[dict[str, object]]]]] = {}
     for variant in COMPARISON_VARIANTS:
         history = [(replay[0], entries_for(variant, replay)) for replay in replays]
+        histories[variant.name] = history
         variants.append(
             {
                 "name": variant.name,
@@ -1698,6 +1807,11 @@ def variant_comparison(settings: Settings, review_date: date, pick_count: int) -
                     for entry in entries
                     if entry["missing_outcome"] is not None
                 ],
+                **(
+                    {"paired": _paired_with_base(settings, variant.paired_with, history, histories[variant.paired_with])}
+                    if variant.paired_with is not None
+                    else {}
+                ),
             }
         )
     sessions = [replay[0] for replay in replays]
@@ -1733,7 +1847,10 @@ def variant_comparison(settings: Settings, review_date: date, pick_count: int) -
             "review-owned candidate_outcomes, which hold about the top 50 operational ranks: a pick without "
             "a stored outcome is listed as missing and left out of win rate and average return. Returns run "
             "previous close to close and include the overnight gap; no open-to-close return is captured for "
-            "variant picks."
+            "variant picks. Paired stats use the same basket size on both sides, weight each session equally, and "
+            "leave out sessions where either basket has a missing outcome, which is not random. The bucket_slots "
+            "allocations were chosen after seeing signal dates up to 2026-12-18, so results on those sessions are "
+            "partly in-sample."
         ),
     }
 
@@ -1780,6 +1897,7 @@ def _reproduced_ranking(
     settings: Settings,
     inputs: RankingInputs,
     session: ReviewedSession,
+    replays: SnapshotReplays,
 ) -> tuple[str, list[PickRow]] | None:
     """The full ranking under the rule that reproduces every stored rank and score, or None.
 
@@ -1787,7 +1905,11 @@ def _reproduced_ranking(
     replay of the exact snapshot rather than from the stored rows.
     """
     for name, rules in _known_scoring_rules(settings):
-        ranked = _rank_inputs(rules, inputs)
+        ranked = (
+            replays.ranked(inputs.as_of, session.signal_snapshot_id)
+            if rules is settings
+            else _rank_inputs(rules, inputs)
+        )
         if replay_matches(session, ranked):
             return name, ranked
     return None
@@ -1817,9 +1939,10 @@ def _rebuild_capped_session(
     settings: Settings,
     basket: ReviewedBasket,
     session: ReviewedSession | None,
+    replays: SnapshotReplays,
 ) -> CappedSession:
     signal_date = date.fromisoformat(basket.signal_date)
-    inputs = _replay_inputs(settings, signal_date, basket.signal_snapshot_id)
+    inputs = replays.inputs(signal_date, basket.signal_snapshot_id)
     if inputs is None:
         return CappedSession(basket, not_rebuilt="signal_snapshot_unavailable")
     breadth = market_breadth_exposure(settings, inputs.latest_prices.values())
@@ -1834,7 +1957,7 @@ def _rebuild_capped_session(
         return replace(known, not_rebuilt="no_candidate_outcomes")
     if known.cap_reason is None:
         return replace(known, not_rebuilt="cap_reason_unknown")
-    reproduced = _reproduced_ranking(settings, inputs, session)
+    reproduced = _reproduced_ranking(settings, inputs, session, replays)
     if reproduced is None:
         return replace(known, not_rebuilt="stored_ranking_not_reproduced")
     scoring, ranked = reproduced
@@ -1914,6 +2037,7 @@ def cap_comparison(
     settings: Settings,
     review_date: date,
     ranking_context: RankingContext | None = None,
+    snapshot_replays: SnapshotReplays | None = None,
 ) -> dict[str, object]:
     """Reporting-only capped basket vs the same strategy's full-size basket (#93). Writes nothing.
 
@@ -1921,6 +2045,7 @@ def cap_comparison(
     replay of its exact signal snapshot reproduces both the stored ranking and the
     published basket; every other capped session is listed with its reason.
     """
+    replays = snapshot_replays or SnapshotReplays(settings)
     signal_date = previous_trading_session(review_date)
     through = review_date + timedelta(days=1)
     baskets = reviewed_baskets(get_reviewed_basket_rows(settings, review_date))
@@ -1928,7 +2053,9 @@ def cap_comparison(
     outcomes = reviewed_sessions(get_candidate_outcomes(settings, limit_sessions=-1, before_review_date=through))
     session_by_review = {session.review_run_id: session for session in outcomes}
     capped = {
-        basket.review_run_id: _rebuild_capped_session(settings, basket, session_by_review.get(basket.review_run_id))
+        basket.review_run_id: _rebuild_capped_session(
+            settings, basket, session_by_review.get(basket.review_run_id), replays
+        )
         for basket in baskets
         if 0 < basket.pick_count < settings.default_pick_count
     }
@@ -2658,8 +2785,9 @@ def review_output(
     }
     if dry_run:
         # `routine` prints this beside the score-ranked vs bucketed comparison instead.
-        payload["variant_comparison"] = variant_comparison(settings, review_date, effective_pick_count)
-        payload["cap_comparison"] = _guarded_report(lambda: cap_comparison(settings, review_date, ranking_context))
+        replays = SnapshotReplays(settings)
+        payload["variant_comparison"] = variant_comparison(settings, review_date, effective_pick_count, replays)
+        payload["cap_comparison"] = _guarded_report(lambda: cap_comparison(settings, review_date, ranking_context, replays))
     return json.dumps(payload, indent=2)
 
 

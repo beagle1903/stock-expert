@@ -437,8 +437,8 @@ class VariantComparisonTests(unittest.TestCase):
         )
         with patch("stock_expert.services.COMPARISON_VARIANTS", (*services.COMPARISON_VARIANTS, control)):
             payload = variant_comparison(self.settings, TRADE_DATE, pick_count=5)
-        self.assertEqual([row["name"] for row in payload["variants"]][1], "control")
-        self.assertEqual(payload["variants"][1]["history"], payload["stored_baskets"]["score_ranked"])
+        self.assertEqual([row["name"] for row in payload["variants"]][-1], "control")
+        self.assertEqual(payload["variants"][-1]["history"], payload["stored_baskets"]["score_ranked"])
 
 
 if __name__ == "__main__":
