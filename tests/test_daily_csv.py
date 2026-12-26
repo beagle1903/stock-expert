@@ -437,6 +437,14 @@ class DailyCsvImportTests(unittest.TestCase):
         self.assertEqual(_resolve_ticker(ticker_map, "Deva Holding"), "DEVA")
         self.assertEqual(_resolve_ticker(ticker_map, "Orge"), "ORGE")
 
+    def test_repo_ticker_map_resolves_renamed_beyaz(self) -> None:
+        ticker_map = _load_ticker_map(Path(__file__).resolve().parent.parent / "data" / "ticker_map.csv")
+
+        for name in ("Beyaz Mobilite", "Beyaz Mobilite A.Ş.", "Beyaz Filo Oto Kiralama A.Ş."):
+            with self.subTest(name=name):
+                self.assertEqual(_resolve_ticker(ticker_map, name), "BEYAZ")
+        self.assertEqual(_resolve_ticker(ticker_map, "Vestel Beyaz"), "VESBE")
+
     def test_large_live_import_rejects_low_ticker_coverage(self) -> None:
         with self.assertRaisesRegex(DailyCsvError, "ticker coverage is too low"):
             _validate_live_ticker_coverage(source_rows=653, eligible_rows=634, distinct_tickers=402)
