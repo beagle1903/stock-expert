@@ -68,6 +68,8 @@ from stock_expert.trading_calendar import (
 REQUIRED_CSV_FILES = ("fiyat.csv", "performans.csv", "teknik.csv", "temel.csv")
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 18765
+DEFAULT_UI_PORT = 5173
+LOOPBACK_NAMES = ("127.0.0.1", "localhost", "[::1]")
 MAX_REQUEST_BYTES = 64 * 1024
 _ROUTINE_LOCK = threading.Lock()
 STRATEGY_EVIDENCE_WINDOWS = {5, 10, 20}
@@ -1520,6 +1522,48 @@ def execute_routine(
 class RoutineApiHandler(BaseHTTPRequestHandler):
     server: "RoutineApiServer"
 
+    def parse_request(self) -> bool:
+        """Refuse untrusted requests before any method handler is dispatched (#47)."""
+        if not super().parse_request():
+            return False
+        try:
+            self._check_request_source()
+        except RoutineRequestError as exc:
+            self.close_connection = True
+            self._discard_body()
+            self._send_json(exc.status, {"error": str(exc)})
+            return False
+        return True
+
+    def _check_request_source(self) -> None:
+        hosts = self.headers.get_all("Host", [])
+        if len(hosts) != 1 or hosts[0].strip().lower() not in self.server.allowed_hosts:
+            raise RoutineRequestError(
+                "Host must be a loopback name with the API or UI port. "
+                "Set STOCK_EXPERT_UI_PORT for both servers when the UI uses another port.",
+                HTTPStatus.FORBIDDEN,
+            )
+        if self.command != "POST":
+            return
+        # Browsers send Origin on every POST, so a missing one means a local
+        # non-browser client, which could forge the header anyway.
+        origins = self.headers.get_all("Origin", [])
+        if any(origin.strip().lower() not in self.server.allowed_origins for origin in origins):
+            raise RoutineRequestError("Origin is not the local Evidence Console.", HTTPStatus.FORBIDDEN)
+        if self.headers.get_content_type() != "application/json":
+            raise RoutineRequestError(
+                "Content-Type must be application/json.", HTTPStatus.UNSUPPORTED_MEDIA_TYPE
+            )
+
+    def _discard_body(self) -> None:
+        # Closing a socket with unread data resets it, and the client loses the error.
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            return
+        if 0 < length <= MAX_REQUEST_BYTES:
+            self.rfile.read(length)
+
     def _send_json(self, status: HTTPStatus, payload: dict[str, Any]) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status.value)
@@ -1722,12 +1766,18 @@ class RoutineApiServer(ThreadingHTTPServer):
         server_address: tuple[str, int],
         settings: Settings,
         data_dir: str | Path,
+        ui_port: int = DEFAULT_UI_PORT,
     ) -> None:
         # Schema creation and migrations run once here, never per request (#53).
         init_db(settings)
         super().__init__(server_address, RoutineApiHandler)
         self.settings = settings
         self.data_dir = data_dir
+        # The Vite proxy keeps the browser's Host, so the UI port is valid here too.
+        self.allowed_hosts = frozenset(
+            f"{name}:{port}" for name in LOOPBACK_NAMES for port in (self.server_port, ui_port)
+        )
+        self.allowed_origins = frozenset(f"http://{host}" for host in self.allowed_hosts)
 
 
 def _valid_port(value: str) -> int:
@@ -1750,11 +1800,17 @@ def main() -> int:
         default=os.environ.get("STOCK_EXPERT_API_PORT", str(DEFAULT_PORT)),
         type=_valid_port,
     )
+    parser.add_argument(
+        "--ui-port",
+        default=os.environ.get("STOCK_EXPERT_UI_PORT", "").strip() or str(DEFAULT_UI_PORT),
+        type=_valid_port,
+        help="Evidence Console port accepted in Host and Origin",
+    )
     parser.add_argument("--data-dir", default=os.environ.get("STOCK_EXPERT_WEB_DATA_DIR", "data"))
     args = parser.parse_args()
     if args.host not in {"127.0.0.1", "localhost", "::1"}:
         parser.error("The routine API only binds to a loopback host.")
-    server = RoutineApiServer((args.host, args.port), get_settings(), args.data_dir)
+    server = RoutineApiServer((args.host, args.port), get_settings(), args.data_dir, ui_port=args.ui_port)
     print(f"Stock Expert routine API listening on http://{args.host}:{args.port}")
     try:
         server.serve_forever()

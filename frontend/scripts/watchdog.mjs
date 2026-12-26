@@ -169,13 +169,13 @@ export async function inspectWebApp({ uiBaseUrl, apiBaseUrl, apiPort, logPaths =
 export function likelyCause(failures) {
   const codes = new Set(failures.map((failure) => failure.code));
   if (codes.has("proxy_port_mismatch") || codes.has("proxy_snapshot_mismatch") || [...codes].some((code) => code.startsWith("proxy") && code.endsWith("unhealthy"))) {
-    return "Vite proxy and STOCK_EXPERT_API_PORT are out of sync, or Vite is reusing stale configuration.";
+    return "Vite and the API disagree on STOCK_EXPERT_API_PORT or STOCK_EXPERT_UI_PORT, or a reused server has stale configuration.";
   }
   if (codes.has("repair_snapshot_selected") || codes.has("empty_operational_basket") || codes.has("missing_operational_basket")) {
     return "The latest-picks query selected no valid persisted basket, possibly because a price-only/repair snapshot won the lookup.";
   }
   if (codes.has("runtime_log_error")) return "A UI or API process logged a runtime/startup error; inspect the included log tails.";
-  if (codes.has("ui_unhealthy")) return "The Vite server exited, failed to bind port 5173, or a different service owns that port.";
+  if (codes.has("ui_unhealthy")) return "The Vite server exited, failed to bind its configured port, or a different service owns that port.";
   if ([...codes].some((code) => code.startsWith("direct") && code.endsWith("unhealthy"))) {
     return "The Stock Expert API exited, failed to bind its configured port, or is using a different database/configuration.";
   }

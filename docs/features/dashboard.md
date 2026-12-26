@@ -53,6 +53,36 @@ port. The launcher and Vite proxy resolve this setting together. Set
 `STOCK_EXPERT_PYTHON` to pick a specific interpreter; otherwise the launcher uses
 `python` on `PATH` (`python3` outside Windows).
 
+### Loopback and request checks (issue #47)
+
+The API has no login; its bind address and these checks are its whole defence.
+
+- `npm run dev`, `npm run dev:ui`, and `npm run preview` all listen on
+  `127.0.0.1` only, from `frontend/vite.config.mjs`. The port is
+  `STOCK_EXPERT_UI_PORT` (default `5173`) for all three, and Vite fails instead
+  of moving to the next free port.
+- Every request, on any method, must carry exactly one `Host` that is
+  `127.0.0.1`, `localhost`, or `[::1]` with the API port or the UI port;
+  otherwise the API answers 403. The UI port counts because the Vite proxy
+  passes the browser's `Host` through unchanged, so the API can reject a
+  foreign one.
+- A `POST` with an `Origin` other than `http://` plus one of those same
+  addresses, including `null`, gets 403. A `POST` without `Origin` is accepted:
+  browsers always send it on `POST`, so only a local non-browser client omits
+  it, and such a client could forge the header anyway.
+- A `POST` must have `Content-Type: application/json` (parameters allowed);
+  otherwise the API answers 415.
+- Rejections are JSON errors sent before routing, so no database read or
+  routine preview happens. The confirmation token and other routine safeguards
+  still apply afterwards.
+- Vite's CORS support is off, so a page from another local port cannot read the
+  proxied API, including the preview's confirmation token.
+- The launcher reuses healthy servers, so restart any that were started before
+  these checks existed or with a different UI port.
+- To use another UI port, set `STOCK_EXPERT_UI_PORT` for both servers. A plain
+  `vite --port` override is not known to the API, which then answers 403. Port
+  80 does not work because browsers leave it out of `Host`.
+
 The Claude Code `/console` skill starts or reuses that same development pair,
 verifies the UI on `http://127.0.0.1:5173/` and API health on port `18765` by
 default, waits for the watchdog, then opens the UI in the Claude desktop app's
