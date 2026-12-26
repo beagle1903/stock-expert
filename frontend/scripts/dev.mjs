@@ -5,7 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
-import { resolveStockExpertApiPort } from "../config/local-api.mjs";
+import { resolveStockExpertApiPort, resolveStockExpertUiPort } from "../config/local-api.mjs";
 import {
   initialLogOffsets,
   observeWebApp,
@@ -89,7 +89,7 @@ async function waitForHealthy({ uiUrl, apiUrl, timeoutMs, intervalMs }) {
 
 export async function launchAndObserve(environment = process.env) {
   const apiPort = resolveStockExpertApiPort(environment);
-  const uiPort = 5173;
+  const uiPort = resolveStockExpertUiPort(environment);
   const uiUrl = `http://127.0.0.1:${uiPort}`;
   const apiUrl = `http://127.0.0.1:${apiPort}`;
   const paths = resolveRuntimePaths(repositoryRoot);
@@ -111,6 +111,7 @@ export async function launchAndObserve(environment = process.env) {
     ...environment,
     PYTHONUNBUFFERED: environment.PYTHONUNBUFFERED ?? "1",
     STOCK_EXPERT_API_PORT: apiPort,
+    STOCK_EXPERT_UI_PORT: uiPort,
   };
   const ui = { state: uiHealthy ? "reused" : "started", pid: null, log: paths.uiLog };
   const api = { state: apiHealthy ? "reused" : "started", pid: null, log: paths.apiLog };

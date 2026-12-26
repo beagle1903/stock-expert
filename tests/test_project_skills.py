@@ -34,6 +34,8 @@ SKILL_SPECS = {
         ".test_tmp/web-launch-session.json",
         ".test_tmp/web-watchdog-summary.json",
         "STOCK_EXPERT_API_PORT",
+        "STOCK_EXPERT_UI_PORT",
+        "`uiUrl`",
         "STOCK_EXPERT_WATCHDOG_ALLOW_SHORT=1",
         "five minutes",
         "`passed` or\n   `failed`",

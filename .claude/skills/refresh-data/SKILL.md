@@ -54,7 +54,7 @@ partial or unvalidated bundle.
 
 Unless the user requested CLI-only output, read
 `.claude/skills/console/SKILL.md`, follow its start-or-reuse procedure, and
-open:
+open (with the `STOCK_EXPERT_UI_PORT` port instead when it is set):
 
 ```text
 http://127.0.0.1:5173/?view=runs

@@ -15,9 +15,10 @@ because Claude Code already has a built-in `run` skill.
 1. Confirm the working directory is the repository root (it contains
    `stock_expert/` and `AGENTS.md`).
 2. Read the repo guidance in the `AGENTS.md` read order.
-3. Resolve the API port from `STOCK_EXPERT_API_PORT`, defaulting to `18765`.
-   Use `http://127.0.0.1:5173/` for the UI and the resolved port for
-   `/api/health`.
+3. Resolve the API port from `STOCK_EXPERT_API_PORT`, defaulting to `18765`,
+   and the UI port from `STOCK_EXPERT_UI_PORT`, defaulting to `5173`. Use
+   `http://127.0.0.1:5173/` for the UI (with the resolved UI port) and the
+   resolved API port for `/api/health`.
 
 ## Start, Reuse, And Observe
 
@@ -31,7 +32,8 @@ because Claude Code already has a built-in `run` skill.
    with `preview_start` and a `.claude/launch.json` name: that path skips the
    launcher-owned watchdog.
 3. Read `.test_tmp/web-launch-session.json`. It records whether each component
-   was started or reused plus discovered process ids and log paths.
+   was started or reused plus discovered process ids, log paths, and the
+   `uiUrl` and `apiUrl` in use.
 4. Wait up to 60 seconds for both endpoints, then open the UI while
    `.test_tmp/web-watchdog-summary.json` reports `observing`.
 5. Leave the launcher watchdog running for its production default of at least
@@ -49,8 +51,8 @@ because Claude Code already has a built-in `run` skill.
 
 ## Open And Report
 
-Use only the built-in browser (`mcp__Claude_Browser__*`): open
-`http://127.0.0.1:5173/` with `preview_start` and its `url` parameter, or
+Use only the built-in browser (`mcp__Claude_Browser__*`): open the session's
+`uiUrl` (`http://127.0.0.1:5173/` by default) with `preview_start` and its `url` parameter, or
 `navigate` when the pane is already open. Do not open an external browser and
 do not use Claude in Chrome. Inspect browser-console errors with
 `read_console_messages`; this is complementary to the launcher-owned watchdog.

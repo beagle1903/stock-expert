@@ -44,7 +44,7 @@ npm run build
 
 `typescript`, `@types/react`, `@types/react-dom`, `vite` and `@vitejs/plugin-react` are dev dependencies; CI's `frontend-checks` job runs `npm run typecheck` before tests and build, so a type error fails the PR (#49).
 
-Environment: `STOCK_EXPERT_DB_PATH` (also settable in `.env`) overrides the DB; `STOCK_EXPERT_API_PORT` changes the API port (launcher and Vite proxy read it together); `STOCK_EXPERT_PYTHON` picks the Python the launcher uses (default: `python` on `PATH`, `python3` outside Windows). Tracked files use `python` on `PATH`, `sys.executable`, or repo-relative paths, never a machine-specific interpreter or user folder; `tests/test_portable_paths.py` enforces this outside `docs/superpowers/` and `docs/scratch/` (#48).
+Environment: `STOCK_EXPERT_DB_PATH` (also settable in `.env`) overrides the DB; `STOCK_EXPERT_API_PORT` changes the API port (launcher and Vite proxy read it together); `STOCK_EXPERT_UI_PORT` changes the UI port (default `5173`; Vite, the launcher, and the API's `Host`/`Origin` check must all see it, #47); `STOCK_EXPERT_PYTHON` picks the Python the launcher uses (default: `python` on `PATH`, `python3` outside Windows). Tracked files use `python` on `PATH`, `sys.executable`, or repo-relative paths, never a machine-specific interpreter or user folder; `tests/test_portable_paths.py` enforces this outside `docs/superpowers/` and `docs/scratch/` (#48).
 
 ## Architecture
 
