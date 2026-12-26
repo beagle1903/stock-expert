@@ -1,0 +1,18 @@
+# Allow-list: ignore everything, then admit only what the images copy. Secrets
+# (.env), data/, *.db, .git and the browser profile can never enter the context.
+*
+!stock_expert/
+!scripts/docker_entrypoint.py
+!frontend/package.json
+!frontend/package-lock.json
+!frontend/index.html
+!frontend/tsconfig.json
+!frontend/vite.config.mjs
+!frontend/config/
+!frontend/src/
+
+**/__pycache__/
+**/*.py[cod]
+**/.env*
+**/*.db
+**/*.csv

@@ -70,6 +70,12 @@
 
 ## Active Enhancement
 
+- GitHub issue #22 (Docker) is on `claude/dockerize-console-5314f9`: images
+  and a wrapper for the CLI and the Evidence Console on the repo `data/`
+  folder. The API stays on container loopback and only the UI port is
+  published, on `127.0.0.1`. Python and SQLite behavior are unchanged. See
+  `docs/features/docker.md`.
+
 - GitHub issue #100 (market-date fields in Snapshots) is on
   `claude/intelligent-proskuriakova-f64a5a`: the snapshots API and view show
   the stored market date, stale rows skipped, and market-date override

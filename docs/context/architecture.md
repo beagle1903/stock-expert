@@ -15,6 +15,7 @@
 - `stock_expert/web_api.py`: loopback-only routine preview/execution adapter around the existing CLI
 - `stock_expert/yahoo.py`: optional Yahoo OHLCV downloader; CSV export under `data/` except live CSVs; SQLite import publishes `yahoo_ohlcv` snapshots
 - `scripts/validate_docs_update.py`: docs-update validator run by the Claude Code Stop hook; see `docs/context/docs-stop-hook.md`
+- `Dockerfile`, `compose.yaml`, `scripts/docker.ps1`, `scripts/docker_entrypoint.py`: containers for the CLI, API, and console on the repo `data/` folder; `scripts/check_docker.py` is their CI smoke check. See `docs/features/docker.md`
 - `.claude/settings.json`: registers the project `Stop` hook that runs the validator
 - `.claude/skills/bist/`: Claude Code `/bist` skill for the desktop app's built-in browser pane; `publish_capture.py` validates and publishes a saved capture, then the skill runs `routine`
 - `.claude/skills/routine/`, `.claude/skills/console/`, `.claude/skills/refresh-data/`: Claude Code operator skills for the persisted routine, the web app launch with its watchdog, and the validated CSV refresh with Data & Runs handoff

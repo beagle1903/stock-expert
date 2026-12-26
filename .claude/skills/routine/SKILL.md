@@ -16,6 +16,16 @@ Run the normal persisted routine for this repository.
    whether they are current.
 4. Record the current branch. If it is not `main`, say so before running:
    `routine` then writes to that branch's database, not `data/stock_expert.db`.
+5. Check that the Docker console is not using the live database:
+
+   ```powershell
+   docker ps --filter "label=com.docker.compose.project=stock-expert" --format "{{.Names}}"
+   ```
+
+   If it lists a container, stop and ask the user to run
+   `.\scripts\docker.ps1 down`: the host and a container must never open the
+   same SQLite file (`docs/features/docker.md`). An error because Docker is
+   missing or not running means no container is up, so continue.
 
 ## Command
 

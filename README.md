@@ -66,6 +66,16 @@ python.exe -m stock_expert review --date 2026-04-14
 python.exe -m unittest discover -s tests -v
 ```
 
+## Docker
+
+Runs the CLI and the console without a host Python or Node install, on the same `data/` folder. Start Docker Desktop first. Never use the host and a container on the same database at the same time; see [docs/features/docker.md](docs/features/docker.md).
+
+```powershell
+.\scripts\docker.ps1 up
+.\scripts\docker.ps1 down
+.\scripts\docker.ps1 cli routine
+```
+
 ## Tests
 
 Run these from the repo root.

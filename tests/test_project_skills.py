@@ -56,6 +56,9 @@ SKILL_SPECS = {
     ),
 }
 
+# Skills that open the database on the host must first rule out a running container (#22).
+DATABASE_SKILLS = ("routine", "bist", "console")
+
 OTHER_TOOL_NEEDLES = ("cursor-ide-browser", "Cursor's", "Codex", "C:\\Users", "D:\\miniconda3")
 
 # Cursor and Codex overlay folders deleted under GitHub issue #36.
@@ -88,6 +91,15 @@ class ClaudeCodeSkillTests(unittest.TestCase):
             for needle in needles:
                 with self.subTest(skill=name, needle=needle):
                     self.assertIn(needle, body)
+
+    def test_database_skills_check_for_the_docker_console_first(self) -> None:
+        for name in DATABASE_SKILLS:
+            _, body = read_skill(name)
+            with self.subTest(name):
+                self.assertIn("label=com.docker.compose.project=stock-expert", body)
+                self.assertLess(body.index("docker ps --filter"), body.index(
+                    "node frontend/scripts/dev.mjs" if name == "console" else "python.exe -m stock_expert routine"
+                ))
 
     def test_skills_carry_no_cursor_codex_or_machine_specific_paths(self) -> None:
         for name in SKILL_SPECS:
