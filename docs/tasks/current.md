@@ -70,6 +70,12 @@
 
 ## Active Enhancement
 
+- GitHub issue #100 (market-date fields in Snapshots) is on
+  `claude/intelligent-proskuriakova-f64a5a`: the snapshots API and view show
+  the stored market date, stale rows skipped, and market-date override
+  read-only. NULL shows as `not recorded`. No schema, import, or ranking
+  change. See `docs/features/dashboard.md`.
+
 - GitHub issue #98 (outcomes below rank 50) is on
   `claude/admiring-leakey-8fae6c`: new persisted reviews also store every
   ranked candidate below rank 50 in `deep_candidate_outcomes`

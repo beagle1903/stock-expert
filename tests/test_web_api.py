@@ -14,7 +14,13 @@ from urllib.request import urlopen
 
 from stock_expert import database
 from stock_expert.config import Settings
-from stock_expert.database import connect, create_snapshot_run, init_db, replace_picks_for_date
+from stock_expert.database import (
+    connect,
+    create_snapshot_run,
+    init_db,
+    persist_daily_snapshot,
+    replace_picks_for_date,
+)
 from stock_expert.models import PickRow
 from stock_expert.signal_window import assess_signal_window
 from stock_expert.web_api import (
@@ -1600,6 +1606,69 @@ class RoutineWebApiTests(unittest.TestCase):
         self.assertEqual(history[0]["id"], snapshot_id)
         self.assertEqual(history[0]["provenanceStatus"], "not_captured")
         self.assertIsNone(history[0]["rowsRead"])
+
+    def _persist_market_date_snapshot(self, *, skipped_stale_count: int, market_date_override: bool) -> int:
+        init_db(self.settings)
+        return persist_daily_snapshot(
+            self.settings,
+            date(2026, 12, 11),
+            "daily_csv",
+            "data",
+            [],
+            [],
+            quality={
+                "rows_read": 10,
+                "distinct_tickers": 10,
+                "mapped_count": 10,
+                "skipped_non_equity_count": 0,
+                "skipped_unmapped_count": 0,
+                "skipped_malformed_count": 0,
+                "ticker_coverage": 1.0,
+                "decimal_separator": "comma",
+                "price_basis": "previous_close_to_latest",
+                "source_files": ["fiyat.csv"],
+                "unmapped_names": [],
+                "market_date": "2026-12-10",
+                "skipped_stale_count": skipped_stale_count,
+                "market_date_override": market_date_override,
+            },
+        )
+
+    def _assert_market_date_fields(
+        self, snapshot_id: int, market_date: str | None, stale_count: int | None, override: bool | None
+    ) -> None:
+        history = {item["id"]: item for item in load_snapshot_history(self.settings)}
+        for payload in (load_snapshot_detail(self.settings, snapshot_id), history[snapshot_id]):
+            self.assertEqual(payload["marketDate"], market_date)
+            self.assertEqual(payload["skippedStaleCount"], stale_count)
+            self.assertIs(payload["marketDateOverride"], override)
+
+    def test_snapshot_serializes_recorded_market_date_fields(self) -> None:
+        snapshot_id = self._persist_market_date_snapshot(skipped_stale_count=3, market_date_override=True)
+
+        self._assert_market_date_fields(snapshot_id, "2026-12-10", 3, True)
+
+    def test_snapshot_keeps_recorded_zero_stale_count_and_false_override(self) -> None:
+        snapshot_id = self._persist_market_date_snapshot(skipped_stale_count=0, market_date_override=False)
+
+        self._assert_market_date_fields(snapshot_id, "2026-12-10", 0, False)
+
+    def test_snapshot_without_market_date_fields_serializes_null(self) -> None:
+        captured_id = self._insert_captured_snapshot(
+            snapshot_date="2026-04-21",
+            imported_at="2026-04-21 18:00:00",
+            rows_read=10,
+            distinct_tickers=10,
+            skipped_unmapped_count=0,
+            skipped_malformed_count=0,
+            ticker_coverage=1.0,
+            unmapped_names=[],
+        )
+        not_captured_id = create_snapshot_run(self.settings, date(2026, 4, 22), "test", "data")
+
+        for snapshot_id in (captured_id, not_captured_id):
+            with self.subTest(snapshot_id=snapshot_id):
+                self._assert_market_date_fields(snapshot_id, None, None, None)
 
     def test_first_snapshot_comparison_is_unavailable(self) -> None:
         snapshot_id = self._insert_captured_snapshot(

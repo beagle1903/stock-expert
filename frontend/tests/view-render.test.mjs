@@ -155,6 +155,9 @@ test("Snapshot mapping failures render every stored row, repeats included, with 
       skippedMalformedCount: 0,
       tickerCoverage: 0.99,
       unmappedTruncated: false,
+      marketDate: "2026-12-10",
+      skippedStaleCount: 0,
+      marketDateOverride: false,
       mappingFailures,
       decimalSeparator: ",",
       priceBasis: "close",
@@ -184,4 +187,63 @@ test("Snapshot mapping failures render every stored row, repeats included, with 
   const keys = items.map((item) => item.key);
   assert.equal(items.length, mappingFailures.length);
   assert.equal(new Set(keys).size, keys.length);
+});
+
+async function snapshotDetailRows(overrides) {
+  const { SnapshotDetailPanel } = await load("/src/components/SnapshotPanels.tsx");
+  const html = render(SnapshotDetailPanel, {
+    detail: {
+      id: 187,
+      snapshotDate: "2026-12-11",
+      importedAt: "2026-12-11 18:00",
+      source: "daily_csv",
+      sourceDir: "data/live",
+      provenanceStatus: "captured",
+      publicationResult: "published",
+      rowsRead: 600,
+      distinctTickers: 598,
+      skippedUnmappedCount: 0,
+      skippedMalformedCount: 0,
+      tickerCoverage: 0.99,
+      unmappedTruncated: false,
+      marketDate: "2026-12-10",
+      skippedStaleCount: 0,
+      marketDateOverride: false,
+      mappingFailures: [],
+      decimalSeparator: ",",
+      priceBasis: "close",
+      sourceFiles: ["a.csv"],
+      comparison: { status: "unavailable", priorSnapshotId: null, coverageRegression: false, mappingFailureIncrease: false, deltas: null },
+      ...overrides,
+    },
+    selectedId: 187,
+    loading: false,
+    error: null,
+  });
+  const list = html.match(/<dl class="compact-list">(.*?)<\/dl>/)[1];
+  return [...list.matchAll(/<dt>(.*?)<\/dt><dd>(.*?)<\/dd>/g)].slice(0, 4).map((match) => [match[1], match[2]]);
+}
+
+test("Snapshot details show recorded market date, stale count, and override", async () => {
+  assert.deepEqual(await snapshotDetailRows({}), [
+    ["Snapshot date", "11 Dec 2026"],
+    ["Market date", "10 Dec 2026"],
+    ["Stale rows skipped", "0"],
+    ["Market-date override", "No"],
+  ]);
+  assert.deepEqual((await snapshotDetailRows({ skippedStaleCount: 3, marketDateOverride: true })).slice(2), [
+    ["Stale rows skipped", "3"],
+    ["Market-date override", "Yes"],
+  ]);
+});
+
+test("Snapshot details mark unrecorded market-date fields as not recorded", async () => {
+  const unrecorded = { marketDate: null, skippedStaleCount: null, marketDateOverride: null };
+  for (const provenanceStatus of ["captured", "not_captured"]) {
+    assert.deepEqual((await snapshotDetailRows({ ...unrecorded, provenanceStatus })).slice(1), [
+      ["Market date", "not recorded"],
+      ["Stale rows skipped", "not recorded"],
+      ["Market-date override", "not recorded"],
+    ]);
+  }
 });

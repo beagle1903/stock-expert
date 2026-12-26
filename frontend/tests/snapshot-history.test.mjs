@@ -5,6 +5,8 @@ import { appContentMode } from "../src/data/strategyEvidenceViewModel.mjs";
 import {
   mappingFailureIncreaseNotice,
   persistedRowsLabel,
+  recordedFlag,
+  recordedValue,
   snapshotDetailForSelection,
   snapshotNotices,
 } from "../src/data/snapshotHistoryViewModel.mjs";
@@ -94,6 +96,20 @@ test("does not display a previous snapshot while another is selected", () => {
   assert.equal(snapshotDetailForSelection(detail({ id: 149 }), 1), null);
   assert.equal(snapshotDetailForSelection(detail({ id: 1 }), 1)?.id, 1);
   assert.equal(snapshotDetailForSelection(null, 1), null);
+});
+
+test("shows unrecorded snapshot values as not recorded", () => {
+  for (const missing of [null, undefined]) {
+    assert.equal(recordedValue(missing), "not recorded");
+    assert.equal(recordedFlag(missing), "not recorded");
+  }
+});
+
+test("keeps recorded zero counts and false overrides distinct from unrecorded", () => {
+  assert.equal(recordedValue(0), "0");
+  assert.equal(recordedValue(3), "3");
+  assert.equal(recordedFlag(false), "No");
+  assert.equal(recordedFlag(true), "Yes");
 });
 
 test("labels persisted market-row counts as persisted rows", () => {
