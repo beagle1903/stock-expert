@@ -8,7 +8,7 @@ from typing import Iterable, Iterator, NotRequired, TypedDict
 
 from stock_expert.config import Settings
 from stock_expert.benchmark import UniverseBenchmark
-from stock_expert.constants import MIN_DAILY_WIN_RETURN, STRATEGY_FAMILY_QUANT
+from stock_expert.constants import MIN_DAILY_WIN_RETURN, STORED_CANDIDATE_RANKS, STRATEGY_FAMILY_QUANT
 from stock_expert.models import (
     LlmShadowPublication,
     LlmStrategyRunRecord,
@@ -569,8 +569,9 @@ def _ensure_review_integrity(conn: sqlite3.Connection) -> None:
 
 # PRAGMA user_version: 1 = candidate_outcomes rebuilt with an owning review (#51);
 # 2 = snapshot_runs records the Zaman market date and stale-row count (#46);
-# 3 = open_close_returns, the secondary Yahoo open-to-close evidence (#50).
-SCHEMA_VERSION = 3
+# 3 = open_close_returns, the secondary Yahoo open-to-close evidence (#50);
+# 4 = deep_candidate_outcomes, review outcomes below the top stored ranks (#98).
+SCHEMA_VERSION = 4
 
 # Secondary, source-labeled open-to-close return per (review date, ticker) for
 # reviewed picks and both bucketed-default pilot arms (#50). Kept apart from every
@@ -603,6 +604,47 @@ _OPEN_CLOSE_RETURNS_STATEMENTS = (
     BEFORE DELETE ON open_close_returns
     BEGIN
         SELECT RAISE(ABORT, 'open_close_returns rows are immutable evidence');
+    END
+    """,
+)
+
+# Outcomes of ranked candidates below STORED_CANDIDATE_RANKS (#98), written once with
+# their review. Kept apart from candidate_outcomes so its readers (exposure, rolling
+# diagnostics, factor evidence, web API) stay on the top ranks. Only the reporting-only
+# comparisons read it. Earlier reviews have no rows and are never backfilled.
+_DEEP_CANDIDATE_OUTCOMES_STATEMENTS = (
+    f"""
+    CREATE TABLE IF NOT EXISTS deep_candidate_outcomes (
+        review_run_id INTEGER NOT NULL REFERENCES review_runs(id),
+        ticker TEXT NOT NULL,
+        candidate_rank INTEGER NOT NULL CHECK (candidate_rank > {STORED_CANDIDATE_RANKS}),
+        score REAL NOT NULL,
+        momentum REAL NOT NULL,
+        volume REAL NOT NULL,
+        technical REAL NOT NULL,
+        fundamental REAL NOT NULL,
+        quality REAL NOT NULL,
+        setup_penalty REAL NOT NULL,
+        selected_score_ranked INTEGER NOT NULL,
+        selected_bucketed INTEGER NOT NULL,
+        bucketed_bucket TEXT,
+        return_pct REAL NOT NULL,
+        won INTEGER NOT NULL,
+        PRIMARY KEY (review_run_id, ticker)
+    )
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS deep_candidate_outcomes_immutable
+    BEFORE UPDATE ON deep_candidate_outcomes
+    BEGIN
+        SELECT RAISE(ABORT, 'deep_candidate_outcomes rows are immutable evidence');
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS deep_candidate_outcomes_no_delete
+    BEFORE DELETE ON deep_candidate_outcomes
+    BEGIN
+        SELECT RAISE(ABORT, 'deep_candidate_outcomes rows are immutable evidence');
     END
     """,
 )
@@ -641,6 +683,8 @@ def _apply_versioned_migrations(conn: sqlite3.Connection) -> None:
             _add_snapshot_market_date_columns(conn)
         if version < 3:
             _create_open_close_returns(conn)
+        if version < 4:
+            _create_deep_candidate_outcomes(conn)
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         conn.execute("COMMIT")
     except BaseException:
@@ -658,6 +702,11 @@ def _add_snapshot_market_date_columns(conn: sqlite3.Connection) -> None:
 def _create_open_close_returns(conn: sqlite3.Connection) -> None:
     # Statement by statement: executescript would commit the migration transaction.
     for statement in _OPEN_CLOSE_RETURNS_STATEMENTS:
+        conn.execute(statement)
+
+
+def _create_deep_candidate_outcomes(conn: sqlite3.Connection) -> None:
+    for statement in _DEEP_CANDIDATE_OUTCOMES_STATEMENTS:
         conn.execute(statement)
 
 
@@ -1500,11 +1549,32 @@ def get_persisted_pick_count(settings: Settings, signal_date: date) -> int:
     return int(row["pick_count"])
 
 
+# Deep rows carry no dates of their own; the owning review has them.
+_ALL_CANDIDATE_OUTCOMES_SQL = f"""
+    SELECT review_run_id, {_CANDIDATE_OUTCOME_COLUMNS}
+    FROM candidate_outcomes
+    UNION ALL
+    SELECT deep.review_run_id, owner.as_of_date, owner.review_date, deep.ticker, deep.candidate_rank,
+        deep.score, deep.momentum, deep.volume, deep.technical, deep.fundamental, deep.quality,
+        deep.setup_penalty, deep.selected_score_ranked, deep.selected_bucketed, deep.bucketed_bucket,
+        deep.return_pct, deep.won
+    FROM deep_candidate_outcomes deep
+    JOIN review_runs owner ON owner.id = deep.review_run_id
+"""
+
+
 def get_candidate_outcomes(
     settings: Settings,
     limit_sessions: int = 20,
     before_review_date: date | None = None,
+    include_deep: bool = False,
 ) -> list[sqlite3.Row]:
+    """Stored outcomes of the latest sessions; ``include_deep`` adds ranks below the top 50 (#98).
+
+    Only the reporting-only comparisons may pass ``include_deep``. It never changes which
+    sessions are returned.
+    """
+    source = f"({_ALL_CANDIDATE_OUTCOMES_SQL})" if include_deep else "candidate_outcomes"
     where = ""
     params: list[object] = []
     if before_review_date is not None:
@@ -1519,7 +1589,7 @@ def get_candidate_outcomes(
             conn.execute(
                 f"""
                 SELECT co.*, rr.signal_snapshot_id, ms.daily_change_pct AS signal_daily_change_pct
-                FROM candidate_outcomes co
+                FROM {source} co
                 LEFT JOIN review_runs rr
                     ON rr.id = co.review_run_id
                 LEFT JOIN market_snapshots ms
@@ -1791,9 +1861,11 @@ def persist_review_bundle(
     missed_movers: Iterable[dict[str, object]] | None = None,
     universe_benchmark: UniverseBenchmark | None = None,
     review_snapshot_id: int | None = None,
+    deep_candidate_outcomes: Iterable[dict[str, object]] = (),
 ) -> tuple[int, bool]:
     pick_rows = list(picks)
     outcome_rows = list(candidate_outcomes)
+    deep_outcome_rows = list(deep_candidate_outcomes)
     missed_mover_rows = None if missed_movers is None else list(missed_movers)
     wins = sum(1 for row in pick_rows if _review_pick_won(row))
     with connect(settings) as conn:
@@ -1845,6 +1917,7 @@ def persist_review_bundle(
         )
         _insert_review_pick_results_conn(conn, review_run_id, pick_rows)
         _insert_candidate_outcomes_conn(conn, review_run_id, as_of, review_date, outcome_rows)
+        _insert_deep_candidate_outcomes_conn(conn, review_run_id, deep_outcome_rows)
         if missed_mover_rows is not None:
             _insert_review_missed_movers_conn(conn, review_run_id, missed_mover_rows)
         if universe_benchmark is not None:
@@ -1928,6 +2001,43 @@ def _insert_candidate_outcomes_conn(
                 review_run_id,
                 signal_date.isoformat(),
                 review_date.isoformat(),
+                row["ticker"],
+                row["candidate_rank"],
+                row["score"],
+                row["momentum"],
+                row["volume"],
+                row["technical"],
+                row["fundamental"],
+                row["quality"],
+                row["setup_penalty"],
+                row["selected_score_ranked"],
+                row["selected_bucketed"],
+                row["bucketed_bucket"],
+                row["return_pct"],
+                row["won"],
+            )
+            for row in outcome_rows
+        ],
+    )
+
+
+def _insert_deep_candidate_outcomes_conn(
+    conn: sqlite3.Connection,
+    review_run_id: int,
+    outcome_rows: Iterable[dict[str, object]],
+) -> None:
+    conn.executemany(
+        """
+        INSERT INTO deep_candidate_outcomes (
+            review_run_id, ticker, candidate_rank, score, momentum, volume, technical,
+            fundamental, quality, setup_penalty, selected_score_ranked, selected_bucketed,
+            bucketed_bucket, return_pct, won
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        [
+            (
+                review_run_id,
                 row["ticker"],
                 row["candidate_rank"],
                 row["score"],

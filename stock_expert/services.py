@@ -24,7 +24,12 @@ from stock_expert.comparison_variants import (
     stored_selection_stats,
 )
 from stock_expert.config import Settings
-from stock_expert.constants import MIN_DAILY_WIN_RETURN, STRATEGY_FAMILY_LLM, STRATEGY_FAMILY_QUANT
+from stock_expert.constants import (
+    MIN_DAILY_WIN_RETURN,
+    STORED_CANDIDATE_RANKS,
+    STRATEGY_FAMILY_LLM,
+    STRATEGY_FAMILY_QUANT,
+)
 from stock_expert.database import (
     ensure_strategy_pilot,
     get_candidate_outcomes,
@@ -1272,7 +1277,7 @@ def _candidate_outcome_rows(
     score_tickers: set[str],
     bucketed_picks: list[PickRow],
     prices_by_ticker: dict[str, object],
-    limit: int = 50,
+    limit: int | None = STORED_CANDIDATE_RANKS,
 ) -> list[dict[str, object]]:
     bucketed_by_ticker = {pick.ticker: pick.selection_bucket for pick in bucketed_picks}
     rows = []
@@ -1741,7 +1746,7 @@ def variant_comparison(
     """Reporting-only variant baskets and their outcome stats (#65, #91). Writes nothing.
 
     Each reviewed session is re-ranked from its exact signal snapshot and scored only
-    from that review's stored ``candidate_outcomes``; reviews after ``review_date`` are
+    from that review's stored outcomes, deep ones included (#98); reviews after ``review_date`` are
     excluded. ``pick_count`` sizes the basket only when the session has no stored review.
     """
     source = snapshot_replays or SnapshotReplays(settings)
@@ -1752,6 +1757,7 @@ def variant_comparison(
             limit_sessions=VARIANT_WINDOW_SESSIONS,
             # Next calendar day, not next session: a stored weekend review (136) is later data.
             before_review_date=review_date + timedelta(days=1),
+            include_deep=True,
         ),
         get_published_pick_counts(settings),
     )
@@ -1834,6 +1840,8 @@ def variant_comparison(
             "first_signal_date": sessions[0].signal_date if sessions else None,
             "last_signal_date": sessions[-1].signal_date if sessions else None,
             "skipped_signal_dates": skipped,
+            # Sessions whose review also stored outcomes below rank 50 (#98).
+            "deep_outcome_sessions": sum(1 for session in sessions if session.has_deep_outcomes),
             # Sessions whose stored ranks and scores today's operational scoring reproduces.
             "replay_matched_sessions": sum(1 for session, _, ranked in replays if replay_matches(session, ranked)),
         },
@@ -1844,7 +1852,9 @@ def variant_comparison(
         "variants": variants,
         "note": (
             "Reporting only; never feeds scoring, selection, weights, or the pilot. Outcomes come from "
-            "review-owned candidate_outcomes, which hold about the top 50 operational ranks: a pick without "
+            "review-owned stored outcomes: reviews stored before issue #98 hold only the top 50 operational ranks, "
+            "newer ones cover every ranked candidate with a review price (deep_outcome_sessions). Figures pooling both kinds are not like for "
+            "like: deep picks are scored almost only in the newer sessions. A pick without "
             "a stored outcome is listed as missing and left out of win rate and average return. Returns run "
             "previous close to close and include the overnight gap; no open-to-close return is captured for "
             "variant picks. Paired stats use the same basket size on both sides, weight each session equally, and "
@@ -1901,8 +1911,8 @@ def _reproduced_ranking(
 ) -> tuple[str, list[PickRow]] | None:
     """The full ranking under the rule that reproduces every stored rank and score, or None.
 
-    Stored candidates stop at rank 50 and hold no liquidity, so baskets come from this
-    replay of the exact snapshot rather than from the stored rows.
+    Stored candidates hold no liquidity, and stop at rank 50 in reviews from before #98, so
+    baskets come from this replay of the exact snapshot rather than from the stored rows.
     """
     for name, rules in _known_scoring_rules(settings):
         ranked = (
@@ -2050,7 +2060,9 @@ def cap_comparison(
     through = review_date + timedelta(days=1)
     baskets = reviewed_baskets(get_reviewed_basket_rows(settings, review_date))
     # Every stored session: SQLite reads a negative LIMIT as no limit.
-    outcomes = reviewed_sessions(get_candidate_outcomes(settings, limit_sessions=-1, before_review_date=through))
+    outcomes = reviewed_sessions(
+        get_candidate_outcomes(settings, limit_sessions=-1, before_review_date=through, include_deep=True)
+    )
     session_by_review = {session.review_run_id: session for session in outcomes}
     capped = {
         basket.review_run_id: _rebuild_capped_session(
@@ -2096,6 +2108,10 @@ def cap_comparison(
         "history": {
             "reviewed_sessions": len(baskets),
             "undersized_sessions": len(capped),
+            # Undersized sessions whose review also stored outcomes below rank 50 (#98).
+            "deep_outcome_sessions": sum(
+                1 for owner in capped if owner in session_by_review and session_by_review[owner].has_deep_outcomes
+            ),
             "rebuilt_sessions": len(rebuilt),
             "scored_sessions": len(scored),
             "by_cap_reason": [history_row(reason) for reason in CAP_REASONS],
@@ -2125,7 +2141,10 @@ def cap_comparison(
         "note": (
             "Reporting only; never changes the cap, scoring, selection, weights, or the pilot. Average returns "
             "weight each scored session equally; win rates pool picks. Sessions that were not rebuilt or lack a "
-            "stored outcome are left out, and that is not random: picks below about rank 50 have no outcome. The "
+            "stored outcome are left out, and that is not random: reviews stored before issue #98 hold "
+            "only the top 50 ranks, newer ones cover every ranked candidate with a review price "
+            "(deep_outcome_sessions). Figures pooling both kinds are not like for like: deep picks are scored almost "
+            "only in the newer sessions. The "
             "stored basket confirms only the capped picks; the added picks come from replaying the signal snapshot. "
             "Average return ignores the lower total exposure a "
             "smaller basket is meant to give. CSV returns run previous close to close and include the overnight "
@@ -2684,6 +2703,13 @@ def review_output(
                 pick_count=effective_pick_count,
                 ranking_context=ranking_context,
             )
+            outcome_rows = _candidate_outcome_rows(
+                ranked_candidates,
+                {pick.ticker for pick in score_picks},
+                bucketed_picks,
+                target_prices,
+                limit=None,
+            )
             review_run_id, created = persist_review_bundle(
                 settings=settings,
                 as_of=signal_date,
@@ -2692,12 +2718,8 @@ def review_output(
                 win_rate=win_rate,
                 picks=recent_rows,
                 weights=next_weights,
-                candidate_outcomes=_candidate_outcome_rows(
-                    ranked_candidates,
-                    {pick.ticker for pick in score_picks},
-                    bucketed_picks,
-                    target_prices,
-                ),
+                candidate_outcomes=[row for row in outcome_rows if row["candidate_rank"] <= STORED_CANDIDATE_RANKS],
+                deep_candidate_outcomes=[row for row in outcome_rows if row["candidate_rank"] > STORED_CANDIDATE_RANKS],
                 signal_snapshot_id=signal_snapshot_id,
                 strategy_version=_review_strategy_version(recent_rows),
                 pilot_target_prices=target_prices,

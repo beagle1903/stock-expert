@@ -70,6 +70,13 @@
 
 ## Active Enhancement
 
+- GitHub issue #98 (outcomes below rank 50) is on
+  `claude/admiring-leakey-8fae6c`: new persisted reviews also store every
+  ranked candidate below rank 50 in `deep_candidate_outcomes`
+  (`user_version` 4). Only `variant_comparison` and `cap_comparison` read it;
+  older reviews are not backfilled. Selection, weights, the pilot, and every
+  top-50 statistic are unchanged. See `docs/features/review.md`.
+
 - GitHub issue #91 (bucket slot allocations) is on
   `claude/bucket-allocation-variants-a4d558`: `variant_comparison` in
   `routine` and `review --dry-run` adds reporting-only 1/2/2 and 0/3/2

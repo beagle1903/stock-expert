@@ -1,4 +1,6 @@
 MIN_DAILY_WIN_RETURN = 0.04
+# candidate_outcomes holds ranks up to here; lower ranks go to deep_candidate_outcomes (#98).
+STORED_CANDIDATE_RANKS = 50
 
 # Strategy families that may publish picks and pilot baskets. "quant" is the
 # existing rule-based ranking; "llm" is the forward-only shadow pilot (issue #66).
