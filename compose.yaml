@@ -1,0 +1,102 @@
+# Stock Expert in Docker (#22). Normal entry point: scripts/docker.ps1, which
+# supplies STOCK_EXPERT_COMMIT and guards the live database.
+# See docs/features/docker.md. Never use the same database from the host and a
+# container at the same time.
+name: stock-expert
+
+x-python: &python
+  image: stock-expert-api:${STOCK_EXPERT_COMMIT:?use scripts/docker.ps1, or set it to the git commit being built}
+  build:
+    context: .
+    target: python
+    args:
+      STOCK_EXPERT_COMMIT: ${STOCK_EXPERT_COMMIT}
+  init: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  volumes:
+    - type: bind
+      source: ${STOCK_EXPERT_DATA_DIR:-./data}
+      target: /app/data
+      bind:
+        create_host_path: false
+
+x-python-env: &python-env
+  # Explicit because the image has no .git to select a branch database from.
+  STOCK_EXPERT_DB_PATH: /app/data/stock_expert.db
+  STOCK_EXPERT_API_PORT: ${STOCK_EXPERT_API_PORT:-18765}
+  STOCK_EXPERT_UI_PORT: ${STOCK_EXPERT_UI_PORT:-5173}
+  # Passed by name from the shell or the repo .env; blank values mean "default".
+  # "docker compose config" prints the key, so use "config --quiet" to validate.
+  OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+  STOCK_EXPERT_LLM_MODEL: ${STOCK_EXPERT_LLM_MODEL:-}
+  STOCK_EXPERT_LLM_TIMEOUT_SECONDS: ${STOCK_EXPERT_LLM_TIMEOUT_SECONDS:-}
+  STOCK_EXPERT_LLM_MAX_TOKENS: ${STOCK_EXPERT_LLM_MAX_TOKENS:-}
+  STOCK_EXPERT_LLM_MAX_ATTEMPTS: ${STOCK_EXPERT_LLM_MAX_ATTEMPTS:-}
+  STOCK_EXPERT_LLM_DEADLINE_SECONDS: ${STOCK_EXPERT_LLM_DEADLINE_SECONDS:-}
+
+services:
+  # Listens on container loopback only. It owns the network namespace that `ui`
+  # joins, so the published port is declared here.
+  api:
+    <<: *python
+    command: ["python", "-m", "stock_expert.web_api"]
+    environment: *python-env
+    ports:
+      - target: ${STOCK_EXPERT_UI_PORT:-5173}
+        published: "${STOCK_EXPERT_UI_PORT:-5173}"
+        host_ip: 127.0.0.1
+        protocol: tcp
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import os, urllib.request;
+          urllib.request.urlopen('http://127.0.0.1:' + os.environ['STOCK_EXPERT_API_PORT'] + '/api/health', timeout=4)
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+      start_interval: 1s
+
+  ui:
+    image: stock-expert-ui:${STOCK_EXPERT_COMMIT}
+    build:
+      context: .
+      target: ui
+      args:
+        STOCK_EXPERT_COMMIT: ${STOCK_EXPERT_COMMIT}
+    network_mode: "service:api"
+    init: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      api:
+        condition: service_healthy
+        restart: true
+    environment:
+      STOCK_EXPERT_API_PORT: ${STOCK_EXPERT_API_PORT:-18765}
+      STOCK_EXPERT_UI_PORT: ${STOCK_EXPERT_UI_PORT:-5173}
+    healthcheck:
+      # Through the proxy, so it covers Vite, the proxy and the API's Host check.
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          fetch('http://127.0.0.1:' + process.env.STOCK_EXPERT_UI_PORT + '/api/health')
+          .then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 1s
+
+  # One-shot commands: scripts/docker.ps1 cli routine
+  cli:
+    <<: *python
+    profiles: [cli]
+    entrypoint: ["python", "/app/docker_entrypoint.py", "python", "-m", "stock_expert"]
+    environment: *python-env

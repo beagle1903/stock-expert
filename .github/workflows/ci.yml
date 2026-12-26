@@ -57,3 +57,23 @@ jobs:
         run: npm test
       - name: Build frontend
         run: npm run build
+
+  docker:
+    name: Docker images
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      STOCK_EXPERT_COMMIT: ${{ github.sha }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+      - name: Validate the Compose file
+        run: docker compose --profile cli config --quiet
+      - name: Build images
+        run: docker compose --profile cli build
+      # Starts the console on an empty scratch folder. No routine is run.
+      - name: Check images, publishing and request checks
+        run: |
+          mkdir "$RUNNER_TEMP/data"
+          chmod 777 "$RUNNER_TEMP/data"
+          python3 scripts/check_docker.py --data-dir "$RUNNER_TEMP/data"

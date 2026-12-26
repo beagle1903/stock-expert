@@ -45,6 +45,13 @@ async function httpHealthy(url, expectedText = null) {
   }
 }
 
+// A healthy proxy with no API on the host port means the UI is the Docker console
+// (#22). Starting a host API beside it would open the same SQLite file from both
+// sides of the bind mount, where file locks are not shared.
+export async function servedByContainer(uiUrl, apiOccupied) {
+  return !apiOccupied && await httpHealthy(`${uiUrl}/api/health`);
+}
+
 async function listeningPid(port) {
   if (process.platform !== "win32") return null;
   try {
@@ -105,6 +112,9 @@ export async function launchAndObserve(environment = process.env) {
   ]);
   if (!uiHealthy && uiOccupied) throw new Error(`Port ${uiPort} is occupied by an unhealthy/non-Stock-Expert UI process`);
   if (!apiHealthy && apiOccupied) throw new Error(`Port ${apiPort} is occupied by an unhealthy/non-Stock-Expert API process`);
+  if (uiHealthy && await servedByContainer(uiUrl, apiOccupied)) {
+    throw new Error(`${uiUrl} is served by the Docker console; use it there, or run scripts/docker.ps1 down first`);
+  }
   if (!existsSync(viteEntry)) throw new Error("Vite is missing; run npm ci in frontend before launching Stock Expert");
 
   const processEnvironment = {

@@ -19,6 +19,16 @@ because Claude Code already has a built-in `run` skill.
    and the UI port from `STOCK_EXPERT_UI_PORT`, defaulting to `5173`. Use
    `http://127.0.0.1:5173/` for the UI (with the resolved UI port) and the
    resolved API port for `/api/health`.
+4. Check that the Docker console is not using the live database:
+
+   ```powershell
+   docker ps --filter "label=com.docker.compose.project=stock-expert" --format "{{.Names}}"
+   ```
+
+   If it lists a container, stop and ask the user to run
+   `.\scripts\docker.ps1 down`: the host and a container must never open the
+   same SQLite file (`docs/features/docker.md`). An error because Docker is
+   missing or not running means no container is up, so continue.
 
 ## Start, Reuse, And Observe
 
