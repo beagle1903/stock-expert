@@ -1,6 +1,7 @@
 """Outcome bookkeeping for reporting-only basket comparisons (#65, #93).
 
-Pure functions over review-owned ``candidate_outcomes`` rows. Nothing here ranks,
+Pure functions over review-owned candidate outcome rows, including the deep rows
+below rank 50 that reviews store since #98. Nothing here ranks,
 reads the database, or feeds selection. A pick without a stored outcome is always
 reported as missing: it is never a loss and never silently dropped.
 """
@@ -10,11 +11,12 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
-from stock_expert.constants import MIN_DAILY_WIN_RETURN
+from stock_expert.constants import MIN_DAILY_WIN_RETURN, STORED_CANDIDATE_RANKS
 from stock_expert.factor_evidence import mean_t_stat
 from stock_expert.models import PickRow
 
-# Why a variant pick has no stored outcome.
+# Why a variant pick has no stored outcome. "Outside" is a rank below the last stored
+# one, in a review without deep outcomes.
 MISSING_NO_REVIEW = "no_persisted_review"
 MISSING_OUTSIDE_STORED = "outside_stored_candidates"
 MISSING_NO_OUTCOME = "no_stored_outcome"
@@ -38,6 +40,11 @@ class ReviewedSession:
     @property
     def deepest_rank(self) -> int:
         return max(int(row["candidate_rank"]) for row in self.rows)
+
+    @property
+    def has_deep_outcomes(self) -> bool:
+        """Whether the review stored outcomes below the top ranks (#98)."""
+        return self.deepest_rank > STORED_CANDIDATE_RANKS
 
     @property
     def pick_count(self) -> int:
@@ -135,7 +142,7 @@ def reviewed_sessions(
 
 
 def replay_matches(session: ReviewedSession, ranked: Sequence[PickRow]) -> bool:
-    """Whether today's operational scoring reproduces every stored rank and score."""
+    """Whether today's operational scoring reproduces every stored rank and score, deep ones included."""
     replayed = {pick.ticker: (rank, pick.score) for rank, pick in enumerate(ranked, start=1)}
     return all(
         replayed.get(str(row["ticker"])) == (int(row["candidate_rank"]), float(row["score"]))
@@ -152,7 +159,7 @@ def basket_entries(
     """Variant picks with their stored outcome, or the reason there is none.
 
     ``published_returns`` are the review's own pick results; they also cover published
-    picks ranked below the stored candidates.
+    picks ranked below the stored candidates of a review without deep outcomes.
     """
     published = published_returns or {}
     outcomes = session.outcomes if session is not None else {}
@@ -164,7 +171,8 @@ def basket_entries(
         if session is None:
             missing = MISSING_NO_REVIEW
         elif outcome is None and pick.ticker not in published:
-            outside = rank is not None and rank > session.deepest_rank
+            # A deep review covers every rank, so a gap there is a missing price.
+            outside = rank is not None and rank > session.deepest_rank and not session.has_deep_outcomes
             missing = MISSING_OUTSIDE_STORED if outside else MISSING_NO_OUTCOME
         return_pct = float(outcome["return_pct"]) if outcome is not None else published.get(pick.ticker)
         entries.append(

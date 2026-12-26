@@ -21,7 +21,8 @@ starts with item 2.
 
 ## Follow-ups from issue #43
 
-- [ ] Persist a wider or random sample of non-top-50 candidates so the score's pool selection (top 50 vs the rest of the universe) can be measured; factor evidence today only sees the top 50.
+- [x] Persist outcomes for candidates below rank 50 (issue #98, `deep_candidate_outcomes`; new reviews only, no backfill).
+- [ ] Measure the score's pool selection (top 50 vs the rest of the ranked universe) once enough reviews hold deep outcomes; factor evidence still reads only the top 50.
 - [ ] Decide what to do with the saturated momentum weight loop (`rolling_review_weights` sits at its 0.40 floor): widen, replace with evidence-based weights, or remove. Gather factor evidence over more sessions first.
 
 Implementation order after Missed-Mover Explorer remains a deliberate user

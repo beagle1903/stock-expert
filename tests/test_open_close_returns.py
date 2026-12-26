@@ -186,6 +186,7 @@ class OpenCloseReviewTestCase(unittest.TestCase):
                 "SELECT signal_date, review_date, ticker, candidate_rank, score, selected_score_ranked, "
                 "selected_bucketed, bucketed_bucket, return_pct, won FROM candidate_outcomes ORDER BY ticker",
             ),
+            "deep_candidate_outcomes": self._rows(settings, "SELECT * FROM deep_candidate_outcomes ORDER BY ticker"),
             "weights": self._rows(settings, "SELECT date, momentum_weight, volume_weight FROM weights ORDER BY date"),
             "universe_benchmarks": self._rows(
                 settings, "SELECT review_date, universe_size, mean_return, median_return FROM review_universe_benchmarks"
@@ -381,8 +382,8 @@ class OpenCloseMigrationTests(unittest.TestCase):
                 "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'open_close_returns'"
             ).fetchone() is not None
 
-    def test_version_two_database_gains_the_table_at_version_three(self) -> None:
-        self.assertEqual(SCHEMA_VERSION, 3)
+    def test_version_two_database_gains_the_table(self) -> None:
+        self.assertGreaterEqual(SCHEMA_VERSION, 3)
         init_db(self.settings)
         with connect(self.settings) as conn:
             conn.execute("DROP TRIGGER open_close_returns_immutable")
@@ -396,7 +397,7 @@ class OpenCloseMigrationTests(unittest.TestCase):
 
         self.assertTrue(self._has_table())
         with connect(self.settings) as conn:
-            self.assertEqual(int(conn.execute("PRAGMA user_version").fetchone()[0]), 3)
+            self.assertEqual(int(conn.execute("PRAGMA user_version").fetchone()[0]), SCHEMA_VERSION)
             triggers = {
                 row[0]
                 for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'open_close_returns'")

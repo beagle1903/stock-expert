@@ -65,6 +65,7 @@ class CandidateOutcomesMigrationTests(unittest.TestCase):
         """Build a pre-migration DB: current schema except a legacy candidate_outcomes."""
         init_db(self.settings)
         with connect(self.settings) as conn:
+            conn.execute("DROP TABLE deep_candidate_outcomes")
             conn.execute("DROP TABLE candidate_outcomes")
             conn.execute(_ORIGINAL_TABLE)
             if with_owner_column:
@@ -132,6 +133,9 @@ class CandidateOutcomesMigrationTests(unittest.TestCase):
             [(*_outcome("2026-06-01", "2026-06-02", "AAA"), first), (*_outcome("2026-06-02", "2026-06-03", "BBB"), second)],
         )
         self.assertEqual(self._user_version(), SCHEMA_VERSION)
+        # The same version 0 upgrade creates the deep table, empty: no backfill (#98).
+        with connect(self.settings) as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM deep_candidate_outcomes").fetchone()[0], 0)
         self.assertFalse(self._table_exists("candidate_outcomes_orphans"))
 
     def test_table_without_owner_column_is_backfilled(self) -> None:

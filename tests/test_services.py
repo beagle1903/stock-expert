@@ -1308,6 +1308,7 @@ class ReviewEvidenceGuardTests(unittest.TestCase):
         "review_runs",
         "review_pick_results",
         "candidate_outcomes",
+        "deep_candidate_outcomes",
         "review_missed_mover_results",
         "strategy_pilot_state",
         "strategy_pilot_picks",
