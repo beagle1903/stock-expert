@@ -2,6 +2,8 @@ import { useEffect, useRef } from "react";
 import { CaretLeft, CaretRight } from "@phosphor-icons/react";
 import {
   persistedRowsLabel,
+  recordedFlag,
+  recordedValue,
   snapshotDetailForSelection,
   snapshotNotices,
 } from "../data/snapshotHistoryViewModel.mjs";
@@ -170,6 +172,9 @@ export function SnapshotDetailPanel({
       <h2 id="snapshot-detail-title">Snapshot #{shown.id}</h2>
       <dl className="compact-list">
         <div><dt>Snapshot date</dt><dd>{displayDate(shown.snapshotDate)}</dd></div>
+        <div><dt>Market date</dt><dd>{displayDate(recordedValue(shown.marketDate))}</dd></div>
+        <div><dt>Stale rows skipped</dt><dd>{recordedValue(shown.skippedStaleCount)}</dd></div>
+        <div><dt>Market-date override</dt><dd>{recordedFlag(shown.marketDateOverride)}</dd></div>
         <div><dt>Imported</dt><dd>{shown.importedAt}</dd></div>
         <div><dt>Source</dt><dd>{shown.source}</dd></div>
         <div><dt>Source dir</dt><dd>{shown.sourceDir}</dd></div>

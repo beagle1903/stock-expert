@@ -241,7 +241,8 @@ def _load_review_by_id_connection(connection: Any, review_id: int) -> dict[str, 
 _SNAPSHOT_QUALITY_COLUMNS = """
     id, snapshot_date, imported_at, source_label, source_dir, provenance_captured,
     rows_read, distinct_tickers, skipped_unmapped_count, skipped_malformed_count,
-    ticker_coverage, decimal_separator, price_basis, source_files_json
+    ticker_coverage, decimal_separator, price_basis, source_files_json,
+    market_date, skipped_stale_count, market_date_override
 """
 
 
@@ -279,6 +280,14 @@ def _serialize_snapshot_summary(row: Any, stored_failure_count: int) -> dict[str
         ),
         "unmappedTruncated": (
             _unmapped_truncated(row["skipped_unmapped_count"], stored_failure_count) if captured else False
+        ),
+        # NULL means not recorded (snapshots older than user_version 2), never 0 or False (#100).
+        "marketDate": str(row["market_date"]) if row["market_date"] is not None else None,
+        "skippedStaleCount": (
+            int(row["skipped_stale_count"]) if row["skipped_stale_count"] is not None else None
+        ),
+        "marketDateOverride": (
+            bool(row["market_date_override"]) if row["market_date_override"] is not None else None
         ),
     }
 

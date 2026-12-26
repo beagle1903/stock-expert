@@ -32,6 +32,9 @@ export interface SnapshotHistoryItem {
   skippedMalformedCount: number | null;
   tickerCoverage: number | null;
   unmappedTruncated: boolean | null;
+  marketDate: string | null;
+  skippedStaleCount: number | null;
+  marketDateOverride: boolean | null;
 }
 
 export interface SnapshotDetail extends SnapshotHistoryItem {

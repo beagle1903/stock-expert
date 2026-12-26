@@ -2,6 +2,14 @@ export function persistedRowsLabel() {
   return "Persisted rows";
 }
 
+export function recordedValue(value) {
+  return value == null ? "not recorded" : String(value);
+}
+
+export function recordedFlag(value) {
+  return recordedValue(value == null ? null : value ? "Yes" : "No");
+}
+
 export function coverageRegressionNotice(priorSnapshotId) {
   return `Coverage is lower than snapshot #${priorSnapshotId}.`;
 }
