@@ -35,14 +35,11 @@ def stop_payload(transcript: Path, **extra: object) -> dict[str, object]:
 def run_validator(
     *changed_files: str,
     hook_input: dict[str, object] | None = None,
-    task_note: str | None = None,
     cwd: Path = REPO_ROOT,
 ) -> subprocess.CompletedProcess[str]:
     command = [sys.executable, str(SCRIPT)]
     for path in changed_files:
         command.extend(["--changed-file", path])
-    if task_note:
-        command.extend(["--task-note", task_note])
     return subprocess.run(
         command,
         cwd=cwd,
@@ -98,16 +95,6 @@ class DocsStopHookTests(unittest.TestCase):
 
     def test_non_development_change_does_not_require_documentation(self) -> None:
         result = run_validator("README.md")
-
-        self.assertEqual(json.loads(result.stdout), {})
-
-    def test_task_note_marker_allows_documentation_free_change(self) -> None:
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".md", delete=False, encoding="utf-8") as note:
-            note.write("DOCS_NOT_NEEDED: internal refactor only\n")
-            note_path = note.name
-        self.addCleanup(Path(note_path).unlink, missing_ok=True)
-
-        result = run_validator("stock_expert/services.py", task_note=note_path)
 
         self.assertEqual(json.loads(result.stdout), {})
 

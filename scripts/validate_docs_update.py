@@ -86,13 +86,6 @@ def contains_marker(text: str | None) -> bool:
     return bool(text and MARKER in text)
 
 
-def task_note_has_marker(path: Path) -> bool:
-    try:
-        return contains_marker(path.read_text(encoding="utf-8"))
-    except OSError:
-        return False
-
-
 def _content_text(content: object) -> str:
     if isinstance(content, str):
         return content
@@ -219,7 +212,6 @@ def likely_dead_code_findings(changed_files: list[str]) -> list[str]:
 def validation_response(
     changed_files: list[str],
     hook_input: dict[str, object],
-    task_note: Path,
 ) -> dict[str, str]:
     development_files = sorted(path for path in changed_files if is_development_file(path))
     if not development_files:
@@ -240,7 +232,7 @@ def validation_response(
     if any(is_accepted_documentation(path) for path in changed_files):
         return {}
 
-    if task_note_has_marker(task_note) or contains_marker(final_assistant_message(hook_input)):
+    if contains_marker(final_assistant_message(hook_input)):
         return {}
 
     listed = "\n".join(f"- {path}" for path in development_files)
@@ -250,7 +242,7 @@ def validation_response(
         "Update at least one relevant file in docs/features/*.md, docs/context/*.md, "
         "docs/tasks/*.md, or memory.md. Do not use docs/scratch/*. "
         "If documentation is deliberately unnecessary, add a DOCS_NOT_NEEDED marker "
-        "with a short reason to docs/tasks/current.md or the final assistant message."
+        "with a short reason to the final assistant message."
     )
     return {"decision": "block", "reason": reason}
 
@@ -258,17 +250,15 @@ def validation_response(
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--changed-file", action="append", default=[])
-    parser.add_argument("--task-note")
     return parser.parse_args()
 
 
 def main() -> int:
     args = parse_args()
-    task_note = Path(args.task_note).resolve() if args.task_note else REPO_ROOT / "docs" / "tasks" / "current.md"
     # Hooks may fire from any working directory; git and relative paths need the repo root.
     os.chdir(REPO_ROOT)
     changed_files = [normalize(path) for path in args.changed_file] or discover_changed_files()
-    response = validation_response(changed_files, load_hook_input(), task_note)
+    response = validation_response(changed_files, load_hook_input())
     print(json.dumps(response))
     return 0
 

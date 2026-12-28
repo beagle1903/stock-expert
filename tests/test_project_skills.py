@@ -131,7 +131,6 @@ class ClaudeCodeSkillTests(unittest.TestCase):
             ".claude/skills/console/SKILL.md",
             "frontend/scripts/dev.mjs",
             "memory.md",
-            "docs/tasks/current.md",
             "docs/context/project.md",
             "AGENTS.md",
             "docs/conventions.md",
