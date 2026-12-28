@@ -67,6 +67,7 @@ from stock_expert.database import (
     upsert_signals,
 )
 from stock_expert.factor_evidence import top_three_evidence_gate
+from stock_expert.instrument_history import own_price_history, tickers_with_another_company
 from stock_expert.llm_strategy import PROMPT_VERSION, build_rerank_prompt, prompt_hash, response_schema, run_rerank
 from stock_expert.models import LlmShadowPublication, LlmStrategyRunRecord, PickRow, SignalRow, Weights
 from stock_expert.openrouter import scrub_secret
@@ -404,7 +405,8 @@ def published_signal_window(settings: Settings, as_of: date) -> SignalWindowCove
 
 
 def build_signals(settings: Settings, as_of: date) -> list[SignalRow]:
-    return _signals_from_history(settings, as_of, get_recent_price_history(settings, as_of, bars=SIGNAL_HISTORY_BARS))
+    history = own_price_history(settings, get_recent_price_history(settings, as_of, bars=SIGNAL_HISTORY_BARS))
+    return _signals_from_history(settings, as_of, history)
 
 
 def _signals_from_history(settings: Settings, as_of: date, price_rows: list) -> list[SignalRow]:
@@ -612,7 +614,9 @@ def _compute_ranked_candidate_rows(
     weights = _ranking_weights(settings, as_of)
     latest_prices = {bar.ticker: bar for bar in get_prices_for_date(settings, as_of)}
     snapshots = {item.ticker: item for item in get_market_snapshots_for_date(settings, as_of)}
-    fade_history = group_bars_by_ticker(get_recent_price_history(settings, as_of, bars=FADE_HISTORY_BARS))
+    fade_history = group_bars_by_ticker(
+        own_price_history(settings, get_recent_price_history(settings, as_of, bars=FADE_HISTORY_BARS))
+    )
     inputs = RankingInputs(as_of, signals, latest_prices, snapshots, fade_history, weights)
     return _rank_inputs(settings, inputs), signals, snapshot_id
 
@@ -1666,14 +1670,21 @@ COMPARISON_VARIANTS = (
 VARIANT_WINDOW_SESSIONS = 20
 
 
-def _replay_inputs(settings: Settings, signal_date: date, snapshot_id: int | None) -> RankingInputs | None:
-    """Ranking inputs rebuilt from one exact signal snapshot, or None when unavailable."""
+def _replay_inputs(
+    settings: Settings, signal_date: date, snapshot_id: int | None, *, cut_other_companies: bool = True
+) -> RankingInputs | None:
+    """Ranking inputs rebuilt from one exact signal snapshot, or None when unavailable.
+
+    ``cut_other_companies=False`` rebuilds them as rankings stored before #112 read them.
+    """
     if snapshot_id is None:
         return None
     history, snapshots, history_dates = get_point_in_time_market_data(settings, snapshot_id, SIGNAL_HISTORY_BARS)
     fade_dates = set(history_dates[:FADE_HISTORY_BARS])
     if not history:
         return None
+    if cut_other_companies:
+        history = own_price_history(settings, history, max_snapshot_id=snapshot_id)
     return RankingInputs(
         as_of=signal_date,
         signals=_signals_from_history(settings, signal_date, history),
@@ -1922,6 +1933,14 @@ def _reproduced_ranking(
         )
         if replay_matches(session, ranked):
             return name, ranked
+    # Rankings stored before #112 also read bars of another company on the same ticker.
+    uncut = _replay_inputs(settings, inputs.as_of, session.signal_snapshot_id, cut_other_companies=False)
+    if uncut is None or (uncut.signals == inputs.signals and uncut.fade_history == inputs.fade_history):
+        return None
+    for name, rules in _known_scoring_rules(settings):
+        ranked = _rank_inputs(rules, uncut)
+        if replay_matches(session, ranked):
+            return "before_company_history_cut" if name == "current" else name, ranked
     return None
 
 
@@ -2612,10 +2631,13 @@ def review_output(
     # most sessions, so a few extra slots are reserved for unpicked winners that
     # ranked inside the near-cutoff band on the signal date.
     near_cutoff_slots = settings.near_cutoff_missed_mover_slots
+    # A ticker_map correction between the two snapshots: the signal-date candidate
+    # is another company, so this session's return is not its outcome (#112).
+    other_company = tickers_with_another_company(settings, signal_date, review_date)
     for mover in get_top_movers(settings, review_date, 1, limit=5000):
         if mover["ticker"] in picked_tickers:
             continue
-        candidate = candidate_rankings.get(mover["ticker"])
+        candidate = None if mover["ticker"] in other_company else candidate_rankings.get(mover["ticker"])
         if len(missed_top_movers) >= settings.missed_top_mover_limit:
             if near_cutoff_slots <= 0 or (mover["day_return"] or 0.0) < MIN_DAILY_WIN_RETURN:
                 break
@@ -2707,7 +2729,7 @@ def review_output(
                 ranked_candidates,
                 {pick.ticker for pick in score_picks},
                 bucketed_picks,
-                target_prices,
+                {ticker: bar for ticker, bar in target_prices.items() if ticker not in other_company},
                 limit=None,
             )
             review_run_id, created = persist_review_bundle(

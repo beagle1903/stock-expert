@@ -221,6 +221,25 @@ class CapComparisonTests(unittest.TestCase):
         self.assertEqual((current["status"], current["scoring"]), ("scored", "before_fade_then_rechase"))
         self.assertEqual({row["ticker"] for row in current["capped"]}, set(published))
 
+    def test_a_ranking_stored_with_another_companys_bars_is_still_rebuilt(self) -> None:
+        self._seed(self.settings, 2)
+        published = self._review(self.settings)
+        first = TICKERS[0]
+        (self.settings.data_dir / "ticker_map.csv").write_text(
+            "company_key,ticker,company_name,matched_name,match_type\n"
+            f"OLDCOMPANY,OTHER,Old Company,Old Company,test\nNEWCOMPANY,{first},New Company,New Company,test\n",
+            encoding="utf-8",
+        )
+        with connect(self.settings) as conn:
+            conn.execute(
+                "UPDATE market_snapshots SET company_name = CASE WHEN date < ? THEN 'Old Company' ELSE 'New Company' END "
+                "WHERE ticker = ?",
+                (SIGNAL_DATE.isoformat(), first),
+            )
+        current = cap_comparison(self.settings, TRADE_DATE)["current"]
+        self.assertEqual((current["status"], current["scoring"]), ("scored", "before_company_history_cut"))
+        self.assertEqual({row["ticker"] for row in current["capped"]}, set(published))
+
     def test_a_ranking_no_known_rule_reproduces_is_not_rebuilt(self) -> None:
         self._seed(self.settings, 2)
         self._review(self.settings)

@@ -96,6 +96,20 @@ class DeepOutcomeTestCase(unittest.TestCase):
             market.append(replace(market_row("T5", TRADE_DATE), ticker=ticker))
         persist_daily_snapshot(settings, TRADE_DATE, "daily_csv", "data", market, prices)
 
+    def _map_new_company(self, settings: Settings, ticker: str) -> None:
+        """After the signal date ``ticker`` belongs to a different company (a map correction)."""
+        (settings.data_dir / "ticker_map.csv").write_text(
+            "company_key,ticker,company_name,matched_name,match_type\n"
+            f"OLDCOMPANY,OTHER,Old Company,Old Company,test\nNEWCOMPANY,{ticker},New Company,New Company,test\n",
+            encoding="utf-8",
+        )
+        with connect(settings) as conn:
+            conn.execute(
+                "UPDATE market_snapshots SET company_name = CASE WHEN date < ? THEN 'Old Company' ELSE 'New Company' END "
+                "WHERE ticker = ?",
+                (TRADE_DATE.isoformat(), ticker),
+            )
+
     def _review(
         self, settings: Settings, without_ranks: tuple[int, ...] = (), advancers: int = 70, dry_run: bool = False
     ) -> list[str]:
@@ -162,6 +176,20 @@ class DeepCandidateOutcomeTests(DeepOutcomeTestCase):
                 self.assertEqual(row["won"], int(row["return_pct"] >= 0.04))
                 for column in SCORE_COLUMNS:
                     self.assertEqual(row[column], getattr(signal_rows[ticker], column))
+
+    def test_a_ticker_that_changed_company_gets_no_outcome(self) -> None:
+        ranked = self._review(self.settings, dry_run=True)
+        changed = ranked[59]
+        self._map_new_company(self.settings, changed)
+        payload = json.loads(review_output(self.settings, TRADE_DATE))
+
+        with connect(self.settings) as conn:
+            stored = {row[0] for row in conn.execute("SELECT ticker FROM candidate_outcomes")}
+            stored |= {row[0] for row in conn.execute("SELECT ticker FROM deep_candidate_outcomes")}
+        self.assertEqual(stored, set(ranked) - {changed})
+        movers = [row for row in payload["missed_top_movers"] if row["ticker"] == changed]
+        self.assertTrue(movers)
+        self.assertEqual({row["attribution"]["candidate_rank"] for row in movers}, {None})
 
     def test_include_deep_adds_rows_with_the_same_columns_and_sessions(self) -> None:
         self._review(self.settings)
