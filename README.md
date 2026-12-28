@@ -45,7 +45,7 @@ Current runtime mode: daily CSV snapshots.
 ## Start Here
 
 - Durable repo memory: [memory.md](memory.md)
-- Current task: [docs/tasks/current.md](docs/tasks/current.md)
+- Current work: [open GitHub issues](https://github.com/beagle1903/stock-expert/issues)
 - Project context: [docs/context/project.md](docs/context/project.md)
 - Agent instructions: [AGENTS.md](AGENTS.md)
 - Architecture: [docs/context/architecture.md](docs/context/architecture.md)

@@ -72,7 +72,7 @@ See `AGENTS.md`, the single source of agent instructions.
 - No machine-specific interpreter or user-folder paths in tracked files; the launcher uses `STOCK_EXPERT_PYTHON`, else `python` on `PATH`. `tests/test_portable_paths.py` (#48)
 - Use workspace-local temp dirs (`.test_tmp/`, ignored) for tests; OS temp dirs are less reliable here.
 - `CliRoutineEndToEndTests` runs the real `routine` only against a `.test_tmp/` DB and generated KOD-keyed CSVs with `get_settings` patched, no OpenRouter key, 2026-06 dates, and network entry points that raise; keep any new routine e2e case on that pattern (#52).
-- The literal `DOCS_NOT_NEEDED` token anywhere in `docs/tasks/current.md` turns the docs gate off for every change and fails the hook tests. Describe the marker in words there; put a real marker in the final assistant message. `docs/context/docs-stop-hook.md`
+- The `DOCS_NOT_NEEDED` marker counts only in the final assistant message; no file can switch the docs gate off. `docs/context/docs-stop-hook.md`
 - The docs Stop hook gates `.claude/` and `scripts/` except `.claude/settings.local.json` and `.claude/launch.json`; review it under `/hooks` after changing a hook definition.
 - LLM max deadline (420 s) must stay under the Data & Runs launcher's 600 s `routine` subprocess timeout, which also covers import, review, and ranking.
 - `--dry-run` and `picks`/`daily`/`review` never call OpenRouter; a historical or target-day `routine --date` skips the LLM call (stored runs and identical-prompt copies are still reused).

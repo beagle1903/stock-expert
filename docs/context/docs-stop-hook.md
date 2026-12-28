@@ -68,7 +68,7 @@ Documentation-free work is allowed only with a deliberate marker and short reaso
 DOCS_NOT_NEEDED: internal refactor with no behavior or workflow impact
 ```
 
-Place the marker in the final assistant message. The validator also accepts it in `docs/tasks/current.md`, but the marker anywhere in that file switches the gate off for every change until it is removed and makes the hook tests fail, so that file should only describe the marker in words.
+Place the marker in the final assistant message. No file is read for it, so a marker cannot stay behind and switch the gate off.
 
 ## Limitations
 
