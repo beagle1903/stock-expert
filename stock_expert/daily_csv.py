@@ -107,11 +107,6 @@ def _company_alias_keys(value: str) -> set[str]:
     return aliases
 
 
-ALLOWED_NON_EQUITY_SOURCE_KEYS = {
-    "HEDEFPORTFOYYONETIMIAS",
-}
-
-
 def _is_non_equity_key(key: str) -> bool:
     non_equity_markers = (
         "PORTFOYYONETIMI",
@@ -200,7 +195,7 @@ def _on_or_before_date(day: int, month: int, anchor: date) -> date | None:
 
 def _is_skipped_name(company_name: str) -> bool:
     key = _normalize_key(company_name)
-    return not company_name or (_is_non_equity_key(key) and key not in ALLOWED_NON_EQUITY_SOURCE_KEYS)
+    return not company_name or _is_non_equity_key(key)
 
 
 def inspect_market_date(fiyat: list[dict[str, str]], signal_date: date) -> MarketDateCheck:
@@ -537,7 +532,7 @@ def import_daily_csv_command(
         if not company_name:
             continue
         key = _normalize_key(company_name)
-        if _is_non_equity_key(key) and key not in ALLOWED_NON_EQUITY_SOURCE_KEYS:
+        if _is_non_equity_key(key):
             skipped_non_equity_count += 1
             continue
         # A row whose last trade predates the market date is an old price, not today's.

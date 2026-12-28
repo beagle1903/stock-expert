@@ -33,7 +33,6 @@ ALARKOCARRIERSANVETICAS,ALCAR,Alarko Carrier San. Ve Tic. A.Ş.,Alarko Carrier S
 ALARKOGAYRIMENKULYATIRIMORTAKLIGI,ALGYO,Alarko GYO,Alarko Gayrimenkul Yatirim Ortakligi A.S.,prefix
 ALARKOHOLDING,ALARK,Alarko Holding,Alarko Holding A.S.,prefix
 ALBARAKASTARTUPGIRISIMYF,APYVC,Albaraka Start-Up Girişim YF,Albaraka Start-Up Girişim YF,manual_alias
-ALBARAKAPORTFOYGAYRIMENKULYATIRIMORTAKLIGI,ALGYO,Albaraka Portföy GYO,Alarko Gayrimenkul Yatirim Ortakligi A.S.,fuzzy_0.878
 ALBARAKATURKKATILIMBANKASIAS,ALBRK,Albaraka Türk Katılım Bankası A.Ş.,Albaraka Türk Katilim Bankasi A.S.,exact_key
 ALCATELLUCENT,ALCTL,Alcatel Lucent,Alcatel Lucent Teletas Telekomünikasyon A.S.,prefix
 ALFASOLARENERJI,ALFAS,Alfa Solar Enerji,Alfa Solar Enerji Sanayi ve Ticaret A.S.,prefix
@@ -63,7 +62,7 @@ ATAKEYPATATES,ATAKP,Atakey Patates,Atakey Patates Gida Sanayi ve Ticaret A.S.,pr
 ATATURIZMISLETMECILIKTASIMACILIK,ATATR,Ata Turizm Isletmecilik Tasimacilik,Ata Turizm Isletmecilik Tasimacilik,manual
 ATAKULEGAYRIMENKULYATIRIMORTAKLIGI,AGYO,Atakule GYO,Atakule Gayrimenkul Yatirim Ortakligi A.S.,prefix
 ATLANTISHOLDING,ATSYH,Atlantis Holding,Atlantis Yatirim Holding A.S.,token_subset
-ATPTICARIBILGISAYARAGIVEELEKTRIK,HTTBT,Atp Ticari Bilgisayar Ağı ve Elektrik,Hitit Bilgisayar Hizmetleri A.S.,fuzzy_0.656
+ATPTICARIBILGISAYARAGIVEELEKTRIK,ATATP,Atp Ticari Bilgisayar Ağı ve Elektrik,ATP Yazilim ve Teknoloji A.S.,manual_override
 AVRASYAGAYRIMENKULYATIRIMORTAKLIGI,AVGYO,Avrasya GYO,Avrasya Gayrimenkul Yatirim Ortakligi Anonim Sirketi,prefix
 AVRUPAYATIRIM,AVHOL,Avrupa Yatırım,Avrupa Yatirim Holding A.S.,prefix
 AVRUPAKENTGAYRIMENKULYATIRIMORTAKLIGI,AVPGY,Avrupakent GYO,Avrupakent Gayrimenkul Yatirim Ortakligi Anonim Sirketi,prefix
@@ -81,7 +80,7 @@ BAHADIRKIMYA,BAHKM,Bahadır Kimya,Bahadir Kimya Sanayi ve Ticaret A.S.,prefix
 BAKAMBALAJSAN,BAKAB,Bak Ambalaj San.,Bak Ambalaj Sanayi ve Ticaret A.S.,prefix
 BALATACILAR,BALAT,Balatacılar,Balatacilar Balatacilik Sanayi Ve Ticaret A.S.,prefix
 BANTASBANDIRMA,BNTAS,Bantaş Bandırma,Bantas Bandirma Ambalaj Sanayi ve Ticaret A.S.,prefix
-BANVITAS,AKBNK,Banvitas,Akbank T.A.S.,fuzzy_0.706
+BANVITAS,BANVT,Banvitas,Banvit Bandirma Vitaminli Yem Sanayii A.S.,manual_override
 BAREMAMBALAJSANAYIVETICARETAS,BARMA,Barem Ambalaj Sanayi Ve Ticaret AS,Barem Ambalaj Sanayi ve Ticaret Anonim Sirketi,exact_canonical
 BATIEGEGAYRIMENKULYATIRIMORTAKLIGI,BEGYO,Batı Ege GYO,Bati Ege Gayrimenkul Yatirim Ortakligi A.S.,prefix
 BATISOKE,BSOKE,Batısöke,Batisöke Söke Çimento Sanayii T.A.S.,prefix
@@ -189,7 +188,7 @@ ENERYAENERJI,ENERY,Enerya Enerji,Enerya Enerji Anonim Sirketi,prefix
 ERBOSANERCIYASBORU,ERBOS,Erbosan Erciyas Boru,Erbosan Erciyas Boru Sanayii ve Ticaret A.S.,prefix
 ERCIYASCELIKBORU,ERCB,Erciyas Çelik Boru,Erciyas Çelik Boru Sanayi A.S.,prefix
 ERSANALISVERISHIZMETLERIVEGIDASAN,KIMMR,Ersan Alışveriş Hizmetleri ve Gıda San.,Ersan Alisveris Hizmetleri ve Gida Sanayi Ticaret A.S.,prefix
-ESCARTURIZMTASIMACILIK,TUREX,Escar Turizm Taşımacılık,Tureks Turizm Tasimacilik Anonim Sirketi,fuzzy_0.857
+ESCARTURIZMTASIMACILIK,ESCAR,Escar Turizm Taşımacılık,Escar Filo Kiralama Hizmetleri A.S.,manual_override
 ESCORT,ESCOM,Escort,Escort Teknoloji Yatirim A.S.,prefix
 ESENBOGAELEKTRIK,ESEN,Esenboğa Elektrik,Esenboga Elektrik Üretim A.S.,prefix
 ETILERGIDA,ETILR,Etiler Gıda,Etiler Gida Ve Ticari Yatirimlar Sanayi Ve Ticaret Anonim Sirketi,prefix
@@ -236,7 +235,6 @@ GULERYATIRIM,GLRYH,Güler Yatırım,Güler Yatirim Holding A.S.,prefix
 GUNDOGDUGIDA,GUNDG,Gündoğdu Gıda,Gundogdu Gida Sut Urunleri Sanayi ve Dis Ticaret Anonim Sirketi,prefix
 GIPTAOFISKIRTASIYE,GIPTA,Gıpta Ofis Kırtasiye,Gipta Ofis Kirtasiye ve Promosyon Ürünleri Imalat Sanayi A.S.,prefix
 HEDEFGIRISIM,HDFGS,HEDEF Girişim,Hedef Girisim Sermayesi Yatirim Ortakligi A.S.,prefix
-HEDEFPORTFOYYONETIMIAS,HEDEF,Hedef Holding A.Ş.,Hedef Holding A.S,manual_alias
 HACIOMERSABANCIHOLDING,SAHOL,Hacı Ömer Sabancı Holding,Haci Ömer Sabanci Holding A.S.,prefix
 HALKGAYRIMENKULYATIRIMORTAKLIGI,HLGYO,Halk GYO,Halk Gayrimenkul Yatirim Ortakligi A.S,prefix
 HAREKETPROJETASIMACILIGI,HRKET,Hareket Proje Taşımacılığı,Hareket Proje Tasimaciligi Ve Yuk Muhendisligi Anonim Sirketi,prefix
@@ -252,7 +250,7 @@ HUNYENILENEBILIRENERJI,HUNER,Hun Yenilenebilir Enerji,Hun Yenilenebilir Enerji �
 HURRIYETGAZETE,HURGZ,Hürriyet Gazete,Hürriyet Gazetecilik ve Matbaacilik A.S.,prefix
 ICBCTURKEY,ICBCT,ICBC Turkey,ICBC Turkey Bank A.S.,prefix
 ICENTERRA,ENTRA,Ic Enterra,IC Enterra Yenilenebilir Enerji A.S.,prefix
-ICUGIRISIMSERMAYESIYATIRIMORTAKLIGIAS,ISGSY,Icu Girisim Sermayesi Yatirim Ortakligi AS,Is Girisim Sermayesi Yatirim Ortakligi AS,fuzzy_0.961
+ICUGIRISIMSERMAYESIYATIRIMORTAKLIGIAS,ICUGS,Icu Girisim Sermayesi Yatirim Ortakligi AS,ICU Girisim Sermayesi Yatirim Ortakligi A.S.,manual_override
 INGRAMMICROBILISIM,INGRM,Ingram Micro Bilisim,Ingram Micro Bilisim Sistemleri Anonim Sirketi,prefix
 INNOSATEKNOLOJIAS,INTEK,Innosa Teknoloji AS,Innosa Teknoloji A.S.,exact_key
 INVEOYATIRIM,INVEO,Inveo Yatırım,Inveo Yatirim Holding A.S.,prefix
@@ -265,7 +263,7 @@ KAFEINYAZILIM,KFEIN,Kafein Yazılım,Kafein Yazilim Hizmetleri Ticaret A.S.,pref
 KALEKIMKIMYEVIMADDELERSAN,KLKIM,Kalekim Kimyevi Maddeler San.,Kalekim Kimyevi Maddeler Sanayi Ve Ticaret Anonim Sirketi,prefix
 KALESERAMIK,KLSER,Kaleseramik,Kaleseramik Canakkale Kalebodur Seramik Sanayi A.S.,prefix
 KAPLAMINAMBALAJ,KAPLM,Kaplamin Ambalaj,Kaplamin Ambalaj Sanayi ve Ticaret A.S.,prefix
-KARDEMIRDEMIRCELIK,ISDMR,Kardemir Demir Çelik,Iskenderun Demir ve Çelik A.S.,fuzzy_0.762
+KARDEMIRDEMIRCELIK,KRDMD,Kardemir Demir Çelik,Kardemir Karabuk Demir Celik Sanayi ve Ticaret A.S.,manual_override
 KAREL,KAREL,Karel,Karel Elektronik Sanayi Ve Ticaret A.S.,prefix
 KARSANOTOMOTIV,KARSN,Karsan Otomotiv,Karsan Otomotiv Sanayii ve Ticaret A.S.,prefix
 KARSUTEKSTILSANVETICAS,KRTEK,Karsu Tekstil San.Ve Tic. A.Ş.,Karsu Tekstil Sanayii ve Ticaret A.S.,fuzzy_0.846
@@ -326,7 +324,7 @@ MARMARISALTINYUNUS,MAALT,Marmaris Altınyunus,Marmaris Altinyunus Turistik Tesis
 MARSHALLBOYAVEVERNIKSAN,MRSHL,Marshall Boya Ve Vernik San.,Marshall Boya Ve Vernik Sanayii A.S.,prefix
 MARTIGAYRIMENKULYATIRIMORTAKLIGI,MRGYO,Martı GYO,Marti Gayrimenkul Yatirim Ortakligi A.S.,prefix
 MARTIOTELISLETMELERIAS,MARTI,Martı Otel İşletmeleri A.Ş.,Marti Otel Isletmeleri A.S.,exact_key
-MATRIKSBILGI,SMART,Matriks Bilgi,Smartiks Yazilim A.S.,fuzzy_0.690
+MATRIKSBILGI,MTRKS,Matriks Bilgi,Matriks Finansal Teknolojiler A.S.,manual_override
 MAVIGIYIMSANAYI,MAVI,Mavi Giyim Sanayi,Mavi Giyim Sanayi ve Ticaret A.S.,prefix
 MAZHARZORLU,MZHLD,Mazhar Zorlu,Mazhar Zorlu Holding A.S.,prefix
 MACKOLIKINTERNETHIZMETLERI,MACKO,Maçkolik İnternet Hizmetleri,Mackolik Internet Hizmetleri Ticaret A.S.,prefix
@@ -374,7 +372,7 @@ OSMANLIYATIRIM,OSMEN,Osmanlı Yatırım,Osmanli Yatirim Menkul Degerler A.S.,pre
 OSTIM,OSTIM,Ostim,Ostim Endüstriyel Yatirimlar ve Isletme A.S.,prefix
 OTOKAR,OTKAR,Otokar,Otokar Otomotiv ve Savunma Sanayi A.S.,prefix
 OTTOHOLDING,OTTO,Otto Holding,Otto Holding A.S.,prefix
-OYAKYATIRIM,KUYAS,Oyak Yatırım,Kuyas Yatirim A.S.,fuzzy_0.800
+OYAKYATIRIM,OYYAT,Oyak Yatırım,Oyak Yatirim Menkul Degerler A.S.,manual_override
 OYAKCIMENTO,OYAKC,Oyak Çimento,OYAK Çimento Fabrikalari A.S.,prefix
 OYLUMSINAIYATIRIMLAR,OYLUM,Oylum Sınai Yatırımlar,Oylum Sinai Yatirimlar Anonim Sirketi,prefix
 PASIFIKTEKNOLOJIAS,PATEK,PASİFİK TEKNOLOJİ A.Ş.,Pasifik Teknoloji A.S.,exact_key
@@ -416,7 +414,7 @@ REYSASGAYRIMENKULYATIRIMORTAKLIGI,RYGYO,Reysaş GYO,Reysas Gayrimenkul Yatirim O
 RODRIGO,RODRG,Rodrigo,Rodrigo Tekstil Sanayi ve Ticaret A.S.,prefix
 RUBENISTEKSTIL,RUBNS,Rubenis Tekstil,Rubenis Tekstil Sanayi Ticaret A.S.,prefix
 RUZYMADENCILIKVEENERJIYATIRIMLARISANAYIVETI,RUZYE,Ruzy Madencilik ve Enerji Yatirimlari Sanayi ve Ti,Ruzy Madencilik ve Enerji Yatirimlari Sanayi ve Ticaret A.S.,prefix
-RONESANSGAYRIMENKULYATIRIMORTAKLIGI,RYGYO,Rönesans GYO,Reysas Gayrimenkul Yatirim Ortakligi A.S.,fuzzy_0.946
+RONESANSGAYRIMENKULYATIRIMORTAKLIGI,RGYAS,Rönesans GYO,Ronesans Gayrimenkul Yatirim A.S.,manual_override
 SANEL,SANEL,SAN-EL,San-el Mühendislik Elektrik Taahhüt Sanayi ve Ticaret A.S.,prefix
 SASAPOLYESTER,SASA,SASA Polyester,Sasa Polyester Sanayi A.S.,prefix
 SDTUZAYVESAVUNMATEKNOLOJILERI,SDTTR,SDT Uzay ve Savunma Teknolojileri,SDT Uzay ve Savunma Teknolojileri Anonim Sirketi,prefix
@@ -463,7 +461,6 @@ TEKFENHOLDING,TKFEN,Tekfen Holding,Tekfen Holding Anonim Sirketi,prefix
 TEKNOSA,TKNSA,Teknosa,Teknosa Iç ve Dis Ticaret Anonim Sirketi,prefix
 TEMAPOL,TMPOL,Temapol,Temapol Polimer Plastik ve Insaat Sanayi Ticaret Anonim Sirketi,prefix
 TERAFINANSALYATIRIMLARHOLDINGAS,TRHOL,Tera Finansal Yatirimlar Holding AS,Tera Finansal Yatirimlar Holding A.S.,exact_key
-TERAPORTFOYYONETIMIAS,SMRVA,Tera Portfoy Yonetimi AS,Sumer Varlik Yonetim A.S.,fuzzy_0.634
 TERAYATIRIMMENKULDEGERLER,TERA,Tera Yatırım Menkul Değerler,Tera Yatirim Menkul Degerler A.S.,prefix
 TOFAS,TOASO,Tofaş,Tofas Türk Otomobil Fabrikasi Anonim Sirketi,prefix
 TORUNLARGAYRIMENKULYATIRIMORTAKLIGI,TRGYO,Torunlar GYO,Torunlar Gayrimenkul Yatirim Ortakligi A.S.,prefix
@@ -498,9 +495,10 @@ USAKSERAMIKSANAS,USAK,Uşak Seramik San. A.Ş.,Usak Seramik Sanayi A.S.,fuzzy_0.
 VBTYAZILIM,VBTYZ,VBT Yazılım,VBT Yazilim Anonim Sirketi,prefix
 VAKKO,VAKKO,Vakko,Vakko Tekstil ve Hazir Giyim Sanayi Isletmeleri A.S.,prefix
 VAKIFGAYRIMENKULYATIRIMORTAKLIGI,VKGYO,Vakıf GYO,Vakif Gayrimenkul Yatirim Ortakligi AS,prefix
-VAKIFLEASING,VAKFA,Vakıf Leasing,Vakif Faktoring A.S.,fuzzy_0.714
+VAKIFFAKTORING,VAKFA,Vakif Faktoring,Vakif Faktoring A.S.,manual
+VAKIFLEASING,VAKFN,Vakıf Leasing,Vakif Finansal Kiralama A.S.,manual_override
 VAKIFMENKUL,VKFYO,Vakıf Menkul,Vakif Menkul Kiymet Yatirim Ortakligi A.S.,prefix
-VAKIFBANK,AKBNK,Vakıfbank,Akbank T.A.S.,fuzzy_0.706
+VAKIFBANK,VAKBN,Vakıfbank,Turkiye Vakiflar Bankasi T.A.O.,manual_override
 VANET,VANGD,Vanet,Vanet Gida Sanayi Iç Ve Dis Ticaret Anonim Sirketi,prefix
 VERAKONSEPTGAYRIMENKUL,VRGYO,Vera Konsept Gayrimenkul,Vera Konsept Gayrimenkul Yatirim Ortakligi Anonim Sirketi,prefix
 VERUSAHOLDING,VERUS,Verusa Holding,Verusa Holding A.S.,prefix
@@ -530,7 +528,7 @@ CELEBIHAVASERVISIAS,CLEBI,Çelebi Hava Servisi A.Ş.,Çelebi Hava Servisi A.S.,e
 CELIKHALATVETELSANAS,CELHA,Çelik Halat Ve Tel San. A.Ş.,Çelik Halat ve Tel Sanayii A.S.,fuzzy_0.909
 CEMAS,CEMAS,Çemaş,Çemas Döküm Sanayi A.S.,prefix
 CEMTASCELIKMAKINA,CEMTS,Çemtaş Çelik Makina,Çemtas Çelik Makina Sanayi ve Ticaret A.S.,prefix
-CIMBETONAS,NUHCM,Çimbeton A.Ş.,Nuh Çimento Sanayi A.S.,fuzzy_0.643
+CIMBETONAS,CMBTN,Çimbeton A.Ş.,Cimbeton Hazir Beton ve Prefabrik Yapi Elemanlari Sanayi ve Ticaret A.S.,manual_override
 CIMENTASIZMIRTAS,CMENT,Çimentaş İzmir T.A.Ş.,Çimentas Izmir Çimento Fabrikasi Türk A.S.,fuzzy_0.667
 CIMSACIMENTO,CIMSA,Çimsa Çimento,Çimsa Çimento Sanayi ve Ticaret A.S.,prefix
 CUHADAROGLUMETAL,CUSAN,Çuhadaroğlu Metal,Cuhadaroglu Metal Sanayi ve Pazarlama A.S.,prefix

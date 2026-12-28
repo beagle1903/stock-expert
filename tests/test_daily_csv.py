@@ -456,6 +456,42 @@ class DailyCsvImportTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(_resolve_ticker(ticker_map, name), ticker)
 
+    def test_repo_ticker_map_never_puts_two_companies_on_one_ticker(self) -> None:
+        path = Path(__file__).resolve().parent.parent / "data" / "ticker_map.csv"
+        ticker_map = _load_ticker_map(path)
+        for name, ticker in (
+            ("Kardemir Demir Çelik", "KRDMD"),
+            ("İskenderun Demir Çelik", "ISDMR"),
+            ("Çimbeton A.Ş.", "CMBTN"),
+            ("Nuh Çimento", "NUHCM"),
+            ("Atp Ticari Bilgisayar Ağı ve Elektrik", "ATATP"),
+            ("Hitit Bilgisayar Hizmetleri", "HTTBT"),
+            ("Vakıf Leasing", "VAKFN"),
+            ("Vakif Faktoring", "VAKFA"),
+            ("Vakıfbank", "VAKBN"),
+            ("Banvitas", "BANVT"),
+            ("Akbank T.A.Ş", "AKBNK"),
+            ("Oyak Yatırım", "OYYAT"),
+            ("Matriks Bilgi", "MTRKS"),
+            ("Escar Turizm Taşımacılık", "ESCAR"),
+            ("Icu Girisim Sermayesi Yatirim Ortakligi AS", "ICUGS"),
+            ("Rönesans GYO", "RGYAS"),
+            ("Hedef Holding A.Ş.", "HEDEF"),
+            ("Hedef Portfoy Yonetimi AS", None),
+            ("Tera Portfoy Yonetimi AS", None),
+            ("Albaraka Portföy GYO", None),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(_resolve_ticker(ticker_map, name), ticker)
+
+        names: dict[str, set[str]] = {}
+        with path.open(encoding="utf-8-sig", newline="") as handle:
+            for row in csv.DictReader(handle):
+                names.setdefault(row["ticker"], set()).add(_normalize_key(row["company_name"]))
+        shared = {ticker for ticker, companies in names.items() if len(companies) > 1}
+        # A renamed company keeps both names; anything else is a wrong match (#112).
+        self.assertEqual(shared, {"BEYAZ"})
+
     def test_large_live_import_rejects_low_ticker_coverage(self) -> None:
         with self.assertRaisesRegex(DailyCsvError, "ticker coverage is too low"):
             _validate_live_ticker_coverage(source_rows=653, eligible_rows=634, distinct_tickers=402)

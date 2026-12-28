@@ -2708,6 +2708,37 @@ def get_recent_price_history(settings: Settings, as_of: date, bars: int) -> list
     return get_prices_between(settings, start_date, as_of)
 
 
+def get_stored_company_names(
+    settings: Settings, dates: Iterable[date], max_snapshot_id: int | None = None
+) -> dict[tuple[str, date], str]:
+    """Company name by (ticker, date) from each date's latest operational snapshot, optionally up to an id."""
+    days = sorted({day.isoformat() for day in dates})
+    if not days:
+        return {}
+    placeholders = ",".join("?" for _ in days)
+    params: list[object] = list(days)
+    id_filter = ""
+    if max_snapshot_id is not None:
+        id_filter = "AND id <= ?"
+        params.append(max_snapshot_id)
+    with connect(settings) as conn:
+        rows = conn.execute(
+            f"""
+            SELECT ticker, date, company_name
+            FROM market_snapshots
+            WHERE snapshot_id IN (
+                SELECT MAX(id)
+                FROM snapshot_runs
+                WHERE snapshot_date IN ({placeholders}) {id_filter}
+                  AND {_OPERATIONAL_SNAPSHOT_SQL}
+                GROUP BY snapshot_date
+            )
+            """,
+            params,
+        ).fetchall()
+    return {(str(row["ticker"]), date.fromisoformat(row["date"])): str(row["company_name"] or "") for row in rows}
+
+
 def _market_snapshot(row: sqlite3.Row) -> MarketSnapshot:
     return MarketSnapshot(
         date=date.fromisoformat(row["date"]),
