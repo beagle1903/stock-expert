@@ -487,9 +487,9 @@ TURKERPROJEGAYRIMENKUL,TURGG,Türker Proje Gayrimenkul,Türker Proje Gayrimenkul
 TURKIYEHALKBANKASI,HALKB,Türkiye Halk Bankası,Türkiye Halk Bankasi A.S.,prefix
 TURKIYEKALKINMAVEYATIRIM,KLNMA,Türkiye Kalkınma ve Yatırım,Türkiye Kalkinma ve Yatirim Bankasi A.S.,prefix
 TURKIYESIGORTA,TURSG,Türkiye Sigorta,Türkiye Sigorta A.S.,prefix
-TURKIYEISBANKASI,ISBTR,Türkiye İş Bankası,Türkiye Is Bankasi A.S.,fuzzy_1.000
-TURKIYEISBANKASIA,ISBTR,Türkiye İş Bankası A,Türkiye Is Bankasi A.S.,fuzzy_1.000
-TURKIYEISBANKASIB,ISBTR,Türkiye İş Bankası B,Türkiye Is Bankasi A.S.,fuzzy_0.947
+TURKIYEISBANKASI,ISCTR,Türkiye İş Bankası,Türkiye Is Bankasi A.S.,manual_override
+TURKIYEISBANKASIA,ISATR,Türkiye İş Bankası A,Türkiye İş Bankası A,manual_override
+TURKIYEISBANKASIB,ISBTR,Türkiye İş Bankası B,Türkiye İş Bankası B,manual_override
 UFUKYATIRIM,UFUK,Ufuk Yatırım,UFUK Yatirim Yonetim ve Gayrimenkul A.S.,prefix
 ULUSALFAKTORING,ULUFA,Ulusal Faktoring,Ulusal Faktoring A.S.,prefix
 ULUSOYELEKTRIK,ULUSE,Ulusoy Elektrik,Ulusoy Elektrik Imalat Taahhüt ve Ticaret A.S.,prefix

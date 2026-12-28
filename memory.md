@@ -74,6 +74,7 @@ See `AGENTS.md`, the single source of agent instructions.
 - `CliRoutineEndToEndTests` runs the real `routine` only against a `.test_tmp/` DB and generated KOD-keyed CSVs with `get_settings` patched, no OpenRouter key, 2026-06 dates, and network entry points that raise; keep any new routine e2e case on that pattern (#52).
 - The literal `DOCS_NOT_NEEDED` token anywhere in `docs/tasks/current.md` turns the docs gate off for every change and fails the hook tests. Describe the marker in words there; put a real marker in the final assistant message. `docs/context/docs-stop-hook.md`
 - The docs Stop hook gates `.claude/` and `scripts/` except `.claude/settings.local.json` and `.claude/launch.json`; review it under `/hooks` after changing a hook definition.
+- Company names repeat across instruments in the Investing.com CSVs; never key a table by name alone. Snapshots before #106 hold wrong EKGYO evidence and no ISCTR. `docs/features/daily.md`
 - LLM max deadline (420 s) must stay under the Data & Runs launcher's 600 s `routine` subprocess timeout, which also covers import, review, and ranking.
 - `--dry-run` and `picks`/`daily`/`review` never call OpenRouter; a historical or target-day `routine --date` skips the LLM call (stored runs and identical-prompt copies are still reused).
 - LLM shadow pilot has no promotion, rollback, or operational switch; its state stays `active`. Web reads of the bucketed pilot still filter on `bucketed-default-v1`.
