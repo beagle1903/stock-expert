@@ -288,11 +288,11 @@ class AssessSessionCoverageTests(unittest.TestCase):
         self.assertEqual([basket.snapshot_id for basket in coverage.unreviewed_baskets], [1])
 
     def test_calendar_warnings_cover_every_year_spanned(self) -> None:
-        coverage = assess_session_coverage(date(2028, 1, 4), None, [snap(1, "2026-12-30")], [1])
+        coverage = assess_session_coverage(date(2029, 1, 4), None, [snap(1, "2027-12-30")], [1])
 
         self.assertEqual(len(coverage.calendar_warnings), 2)
-        self.assertIn("2027", coverage.calendar_warnings[0])
-        self.assertIn("2028", coverage.calendar_warnings[1])
+        self.assertIn("2028", coverage.calendar_warnings[0])
+        self.assertIn("2029", coverage.calendar_warnings[1])
 
     def test_no_snapshots_is_an_empty_report(self) -> None:
         coverage = assess_session_coverage(date(2026, 6, 2), None, [], [])

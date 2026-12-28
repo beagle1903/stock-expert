@@ -198,7 +198,7 @@
   28 October is a recurring half day, 2026 variable dates come from Borsa
   İstanbul notice 41625, half days moved out of `services.py`, and an
   unconfirmed year warns in `routine` and the Data & Runs preview. 2027
-  variable dates wait for the December 2026 announcement. See
+  variable dates come from notice 54724 (2026-12-22, issue #104). See
   `docs/context/trading-calendar.md`. Ranking and stored evidence are
   unchanged. A review evidence guard makes persisted `review` and
   `routine` refuse, before any write or import, a run whose review date or

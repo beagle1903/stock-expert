@@ -480,13 +480,13 @@ class CliRoutineTests(unittest.TestCase):
         return json.loads(stdout.getvalue().split("\n\n", 1)[0]), stderr.getvalue()
 
     def test_routine_header_warns_when_calendar_year_is_not_confirmed(self) -> None:
-        for requested in ("2027-03-03", "2026-12-31"):
+        for requested in ("2028-03-03", "2027-12-31"):
             with self.subTest(requested=requested):
                 header, stderr = self.run_routine_header(requested)
 
                 self.assertEqual(len(header["calendar_warnings"]), 1)
-                self.assertIn("2027", header["calendar_warnings"][0])
-                self.assertIn("routine: No confirmed variable-date BIST holidays are recorded for 2027", stderr)
+                self.assertIn("2028", header["calendar_warnings"][0])
+                self.assertIn("routine: No confirmed variable-date BIST holidays are recorded for 2028", stderr)
 
     def test_routine_header_has_no_calendar_warning_for_confirmed_year(self) -> None:
         header, stderr = self.run_routine_header("2026-04-21")

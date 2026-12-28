@@ -7,7 +7,8 @@ exact dates per year, copied from the Borsa İstanbul annual holiday
 announcement. They must never be modelled as month/day rules.
 
 2026 comes from Borsa İstanbul notice 41625 dated 2025-12-04, appendix EK-3
-"Pay Piyasası 2026 Yılı Tatil Tablosu". A year without a confirmed entry
+"Pay Piyasası 2026 Yılı Tatil Tablosu". 2027 comes from notice 54724 dated
+2026-12-22, appendix EK-3 of the same name for 2027. A year without a confirmed entry
 treats its religious-holiday closures and half days as open full sessions;
 ``calendar_coverage_warnings`` reports such years so callers can surface them.
 """
@@ -65,6 +66,26 @@ CONFIRMED_VARIABLE_CALENDAR: dict[int, ConfirmedYear] = {
             {
                 date(2026, 3, 19),  # Ramazan Bayramı arife
                 date(2026, 5, 26),  # Kurban Bayramı arife
+            }
+        ),
+    ),
+    2027: ConfirmedYear(
+        source=(
+            "Borsa İstanbul notice 54724 (2026-12-22), "
+            "EK-3 Pay Piyasası 2027 Yılı Tatil Tablosu"
+        ),
+        closures=frozenset(
+            {
+                date(2027, 3, 9),  # Ramazan Bayramı
+                date(2027, 3, 10),  # Ramazan Bayramı
+                date(2027, 3, 11),  # Ramazan Bayramı
+                date(2027, 5, 17),  # Kurban Bayramı
+                date(2027, 5, 18),  # Kurban Bayramı; 19 May is a recurring closure
+            }
+        ),
+        half_days=frozenset(
+            {
+                date(2027, 3, 8),  # Ramazan Bayramı arife
             }
         ),
     ),

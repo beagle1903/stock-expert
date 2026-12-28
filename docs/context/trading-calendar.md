@@ -32,14 +32,31 @@
 
 2026-05-25 was a normal equity session even though it was an administrative-leave day for public servants.
 
+2027 comes from Borsa İstanbul notice 54724 (22 December 2026), appendix EK-3 "Pay Piyasası 2027 Yılı Tatil Tablosu" (issue #104):
+
+| Date | Equity market |
+| --- | --- |
+| 2027-01-01 | Closed (New Year's Day) |
+| 2027-03-08 | Half day (Ramazan Bayramı eve) |
+| 2027-03-09 to 03-11 | Closed (Ramazan Bayramı) |
+| 2027-04-23 | Closed (National Sovereignty and Children's Day) |
+| 2027-05-01 | Closed, Saturday (Labour and Solidarity Day) |
+| 2027-05-15 to 05-16 | Closed, weekend (Kurban Bayramı eve and first day) |
+| 2027-05-17 to 05-18 | Closed (Kurban Bayramı) |
+| 2027-05-19 | Closed (Kurban Bayramı; Commemoration of Atatürk, Youth and Sports Day) |
+| 2027-07-15 | Closed (Democracy and National Unity Day) |
+| 2027-08-30 | Closed (Victory Day) |
+| 2027-10-28 | Half day (Republic Day eve) |
+| 2027-10-29 | Closed (Republic Day) |
+
 ## Yearly update
 
-Borsa İstanbul publishes the next year's holiday table in an announcement around early December (2026's arrived on 2025-12-04). When it appears:
+Borsa İstanbul publishes the next year's holiday table in a December announcement (2026's is dated 2025-12-04, 2027's 2026-12-22). When it appears:
 
 1. Open the announcement (linked from `https://www.borsaistanbul.com/resmi-tatil-gunleri`, English `https://www.borsaistanbul.com/en/official-holidays`) and use the **Pay Piyasası** table only. The bond, money, swap, precious-metals, and derivatives tables have different hours and closures.
 2. Add a `ConfirmedYear` entry for the new year to `CONFIRMED_VARIABLE_CALENDAR`, with every weekday closure that is not already a recurring rule in `closures`, every half day other than 28 October in `half_days`, and the notice number and date in `source`.
 3. If the table lists a fixed national holiday the recurring rules do not have, or omits one they do have, stop and decide explicitly. Do not add it silently.
-4. Extend `tests/test_trading_calendar.py` with the year's full closure-set test and boundary tests in both directions for each new closure.
+4. Extend `tests/test_trading_calendar.py` with the year's full closure-set test and boundary tests in both directions for each new closure. Move the unconfirmed-year warning tests there and in `test_cli.py`, `test_session_coverage.py`, and `test_web_api.py` to the next year without an entry.
 5. Record the change in `memory.md` and here.
 
 Until the year is added, `calendar_coverage_warnings` makes the CLI `routine` print a stderr warning and add `calendar_warnings` to its header JSON, and the Data & Runs preview adds the same text to its warnings, whenever the resolved signal date or the target trade date falls in that year. This applies to every year without an entry, including years before 2026 (the database holds no evidence before 2026-04-03). Variable holidays in an unconfirmed year are treated as open full sessions, so the warning has to be resolved before the first one.
