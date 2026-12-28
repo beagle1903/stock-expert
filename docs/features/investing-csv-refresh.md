@@ -25,9 +25,22 @@ Use the automation only with the permissions required by the data provider's ter
 - Source headers must match the existing four CSV schemas, or those schemas plus one optional recognized symbol/code column immediately before or after `İsim`. A Kod column is not required; current live tables without a symbol still validate and publish
 - If an optional symbol column is present, publication keeps it so daily import can use it, and the bundle is rejected when the same company name maps to different valid symbols across tables
 - All four tables must have identical company-name coverage, including duplicates.
+- No page of `fiyat.csv` may show an older `Zaman` than the rest of the bundle (see "Stale page check").
 - Files are quoted UTF-8 CSVs with a BOM.
 - Existing live CSVs are replaced only after the complete bundle validates; failures restore the prior files.
 - The subsequent daily import detects numeric locale and rejects live-size bundles whose resolved ticker coverage falls below 75%, preventing a translated company-name set from becoming a partial operational snapshot.
+
+### Stale page check
+
+Investing.com loads the equity table in pages of 100 rows and can serve an old cached copy of one of them. On 2026-12-28 rows 1-100 stopped at 17:31, before the close, while every other page ran to 18:09; the bundle passed every other gate (issue #114). `validate_extracted_tables` therefore reads the `Zaman` column of `fiyat.csv` in blocks of 100 rows and rejects the bundle, before any file is replaced, when:
+
+- a page mostly shows a different kind of value from the rest of the bundle (another DD/MM, or dates where the others show times);
+- a page's newest time is more than 5 minutes behind the newest time in the bundle. Closing-auction prints at 18:05 pass against trades at the closing price up to 18:10;
+- the bundle is validated from 18:10 Istanbul time on a full trading session and no row has a time from 18:05 on, so the whole capture predates the closing auction.
+
+Reload the page and capture again. Captures made during the session are still accepted, and half days skip only the last rule. A half day missing from `trading_calendar.py` would fail that rule wrongly; fix the calendar, not the check.
+
+Limits: once the site shows dates instead of times, a page cached earlier in that same session cannot be told from a final one, so capture on the evening of the session when possible. A last page with fewer than 20 rows is not judged, and `performans.csv`, `teknik.csv`, and `temel.csv` have no timestamps, so a stale page in only one of those tabs is not detected.
 
 The persistent browser profile is local and ignored at `data/.investing-browser-profile/`. The refresh command only updates CSV files; importing or running the persisted routine remains a separate operator action.
 

@@ -97,7 +97,10 @@ JSON.stringify({tables})
 7. Validate, then publish once, passing that path. The helper loads the capture
    and calls `stock_expert.investing_csv.publish_extracted_tables` into `data/`
    at `min_rows=500`. Do not publish a partial bundle and do not write the CSV
-   files by hand.
+   files by hand. If it fails because `fiyat.csv` has a stale page or an old
+   capture, the site served cached rows: reload the page, repeat steps 3 to 7
+   once with a new capture, and stop if it fails again. Never edit the capture
+   or loosen the check to get past it.
 
 ```powershell
 python.exe .claude\skills\bist\publish_capture.py "<saved path>" --dry-run
@@ -109,7 +112,8 @@ python.exe .claude\skills\bist\publish_capture.py "<saved path>"
    row count. The helper exits non-zero if any of these fail. Record
    `git status --short` after publication, then call `resize_window` with preset
    `desktop`.
-9. If any refresh or publication check fails, stop. Do not run `routine`.
+9. If any refresh or publication check fails, after the single recapture step 7
+   allows, stop. Do not run `routine`.
 
 ## Routine
 

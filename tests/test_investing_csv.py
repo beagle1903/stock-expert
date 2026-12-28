@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import unittest
 import uuid
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -213,3 +214,104 @@ class InvestingCsvTests(unittest.TestCase):
         self.assertEqual(rows[0][1], "Kod")
         self.assertEqual(rows[1][0], "Adel")
         self.assertEqual(rows[1][1], "ADEL")
+
+    def _page(self, newest: str, rows: int = 100) -> list[str]:
+        """Zaman values of one site page: a few thinly traded and older rows, the rest at ``newest``."""
+        thin = ["13:55:08", "9:55", "24/12"]
+        return [*thin, *[newest] * (rows - len(thin))]
+
+    def _paged_payload(self, *pages: list[str]) -> dict[str, object]:
+        zaman_values = [value for page in pages for value in page]
+        tables: dict[str, object] = {}
+        for filename, headers in CSV_HEADERS.items():
+            rows = [[f"Company {number}", *["1"] * (len(headers) - 1)] for number in range(len(zaman_values))]
+            if filename == "fiyat.csv":
+                for row, zaman in zip(rows, zaman_values, strict=True):
+                    row[-1] = zaman
+            tables[filename] = {"headers": [header.strip() for header in headers], "rows": rows}
+        return {"tables": tables}
+
+    def _validate_at(self, payload: dict[str, object], now: str = "2026-12-28 18:30") -> dict[str, int]:
+        with patch("stock_expert.investing_csv._now_istanbul", return_value=datetime.fromisoformat(now)):
+            return validate_extracted_tables(payload, min_rows=1)
+
+    def test_accepts_bundle_whose_pages_are_all_current(self) -> None:
+        bundles = {
+            "after the close": [self._page("18:09:58"), self._page("18:05"), self._page("18:09:59", rows=62)],
+            "dates only": [["28/12"] * 100, ["28/12"] * 100],
+            "exactly 5 minutes behind": [self._page("18:04:58"), self._page("18:09:58")],
+            "tail too short to judge": [self._page("18:09:58"), ["17:31:50"] * 19],
+        }
+        for name, pages in bundles.items():
+            with self.subTest(name):
+                counts = self._validate_at(self._paged_payload(*pages))
+                self.assertEqual(counts["fiyat.csv"], sum(len(page) for page in pages))
+
+    def test_rejects_stale_page(self) -> None:
+        fresh, stale = self._page("18:09:58"), self._page("17:31:50")
+        dates = ["28/12"] * 100
+        bundles = {
+            "first": ([stale, fresh, fresh], "rows 1-100 .*17:31:50.*18:09:58"),
+            "middle": ([fresh, stale, fresh], "rows 101-200 .*17:31:50.*18:09:58"),
+            "short last": ([fresh, fresh, self._page("17:31:50", rows=62)], "rows 201-262 .*17:31:50"),
+            "shortest judged tail": ([fresh, ["17:31:50"] * 20], "rows 101-120 .*17:31:50"),
+            "one second over 5 minutes": ([self._page("18:04:57"), fresh], "rows 1-100 .*18:04:57"),
+            "short tail is newer": ([self._page("18:04:57"), ["18:09:58"] * 19], "rows 1-100 .*18:04:57"),
+            "two stale pages": ([stale, fresh, stale], "rows 1-100 .*rows 201-300 "),
+            "older date": ([dates, ["25/12"] * 100, dates], "rows 101-200 .*25/12.*28/12"),
+            "dates among times": ([fresh, dates, fresh], "rows 101-200 .*28/12.*time"),
+        }
+        for name, (pages, message) in bundles.items():
+            with self.subTest(name), self.assertRaisesRegex(InvestingCsvError, message):
+                self._validate_at(self._paged_payload(*pages))
+
+    def test_whole_bundle_must_reach_the_close_once_the_session_is_over(self) -> None:
+        cases = [
+            ("14:00:00", "2026-12-28 14:16", True),
+            ("14:00:00", "2026-12-28 18:09", True),
+            ("14:00:00", "2026-12-28 18:10", False),
+            ("14:00:00", "2026-12-28 18:30", False),
+            ("18:04:59", "2026-12-28 18:30", False),
+            ("18:05:00", "2026-12-28 18:30", True),
+            ("12:39:00", "2026-10-28 18:30", True),  # half day
+            ("14:00:00", "2026-12-26 18:30", True),  # Saturday
+        ]
+        for newest, now, accepted in cases:
+            # Not _page(): its 13:55:08 row would be the newest of a half-day bundle.
+            payload = self._paged_payload([newest] * 100, [newest] * 100)
+            with self.subTest(newest=newest, now=now):
+                if accepted:
+                    self._validate_at(payload, now)
+                else:
+                    with self.assertRaisesRegex(InvestingCsvError, f"rows 1-200 .*{newest}"):
+                        self._validate_at(payload, now)
+
+    def test_stale_page_check_ignores_optional_kod_column(self) -> None:
+        for position in ("before", "after"):
+            for newest, accepted in (("18:09:58", True), ("17:31:50", False)):
+                payload = self._paged_payload(self._page(newest), self._page("18:09:58"))
+                codes = {f"Company {number}": f"KOD{number}" for number in range(200)}
+                self._with_symbol_column(payload, {name: codes for name in CSV_HEADERS}, position=position)
+                with self.subTest(position=position, newest=newest):
+                    if accepted:
+                        self._validate_at(payload)
+                    else:
+                        with self.assertRaisesRegex(InvestingCsvError, "rows 1-100 "):
+                            self._validate_at(payload)
+
+    def test_stale_page_does_not_replace_existing_files(self) -> None:
+        for filename in CSV_HEADERS:
+            (self.base_dir / filename).write_text("existing", encoding="utf-8")
+        payload = self._paged_payload(self._page("17:31:50"), self._page("18:09:58"))
+
+        with (
+            patch(
+                "stock_expert.investing_csv._now_istanbul",
+                return_value=datetime.fromisoformat("2026-12-28 18:30"),
+            ),
+            self.assertRaisesRegex(InvestingCsvError, "rows 1-100 "),
+        ):
+            publish_extracted_tables(payload, destination=self.base_dir, min_rows=1)
+
+        for filename in CSV_HEADERS:
+            self.assertEqual((self.base_dir / filename).read_text(encoding="utf-8"), "existing")

@@ -47,8 +47,8 @@ Require all of the following before reporting success:
 - Each published file is non-empty and starts with the UTF-8 BOM.
 - `git status --short` is recorded after publication.
 
-If any check fails, stop and report it. Do not hand off to the web UI with a
-partial or unvalidated bundle.
+If any check fails, after the single recapture that Refresh step 7 allows, stop
+and report it. Do not hand off to the web UI with a partial or unvalidated bundle.
 
 ## Web Handoff
 

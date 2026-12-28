@@ -81,6 +81,7 @@ See `AGENTS.md`, the single source of agent instructions.
 - LLM shadow pilot has no promotion, rollback, or operational switch; its state stays `active`. Web reads of the bucketed pilot still filter on `bucketed-default-v1`.
 - Windows can reserve TCP port ranges with no owning process; keep `STOCK_EXPERT_API_PORT` (default `18765`) aligned across launcher, Vite proxy, docs, and `/console`.
 - Never shorten the watchdog below five minutes outside tests (`STOCK_EXPERT_WATCHDOG_ALLOW_SHORT=1` is test-only).
+- Investing.com can serve one cached, pre-close 100-row page inside an otherwise fresh table; publication rejects it from `fiyat.csv` `Zaman` times, but not once `Zaman` shows only dates, nor in the other three tabs, which have no timestamps (#114). `docs/features/investing-csv-refresh.md`
 - `/bist` needs a 1440x1000 pane viewport to show all four tabs. `Daha Fazla` is the exact-text footer row under the equity table, not a nav item containing the words.
 - Known recorded evidence that stays as is (use `--dry-run` around these dates):
   - Review 18 is unreachable by date after the 2026-04-23 closure; `review --date 2026-04-24` is refused. `docs/context/trading-calendar.md`

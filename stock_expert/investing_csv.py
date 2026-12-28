@@ -7,11 +7,13 @@ import shutil
 import subprocess
 import uuid
 from collections import Counter
+from datetime import datetime, time, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 from stock_expert.config import Settings
-from stock_expert.daily_csv import SOURCE_SYMBOL_HEADERS, _normalize_source_symbol
+from stock_expert.daily_csv import SOURCE_SYMBOL_HEADERS, ZAMAN_TIME_RE, _normalize_source_symbol
+from stock_expert.trading_calendar import is_half_day_session, is_trading_session
 
 
 SOURCE_URL = "https://tr.investing.com/equities/turkey"
@@ -28,6 +30,17 @@ CSV_HEADERS = {
         "Beta",
     ],
 }
+
+# The site loads the equity table in pages of this many rows and can serve one from an old cache.
+SITE_PAGE_ROWS = 100
+# A shorter tail may hold only thinly traded shares, so an old newest time proves nothing.
+MIN_JUDGED_PAGE_ROWS = 20
+# The closing auction prints at 18:05 and trading at the closing price ends by 18:10, so
+# fresh post-close pages are within this gap and continuous-session pages are not.
+MAX_PAGE_LAG_SECONDS = 5 * 60
+# From SESSION_OVER on, a full session's bundle must hold closing-auction prints or later trades.
+SESSION_OVER = time(18, 10)
+CLOSING_TRADES_FROM = "18:05"
 
 HEADER_TRANSLATION = str.maketrans(
     {
@@ -89,6 +102,74 @@ def _published_headers(
     published = list(expected_headers)
     published.insert(symbol_index, source_headers[symbol_index])
     return published
+
+
+def _now_istanbul() -> datetime:
+    """The validation moment (patched in tests); a fixed offset because Windows has no tzdata."""
+    return datetime.now(timezone(timedelta(hours=3)))
+
+
+def _zaman_kind(values: list[str]) -> str:
+    """The most common kind of Zaman value: "time", or the text itself, such as "28/12"."""
+    kinds = Counter("time" if ZAMAN_TIME_RE.fullmatch(value) else value for value in values)
+    return kinds.most_common(1)[0][0]
+
+
+def _zaman_seconds(value: str) -> int:
+    hours, minutes, *seconds = (int(part) for part in value.split(":"))
+    return hours * 3600 + minutes * 60 + sum(seconds)
+
+
+def _reject_stale_pages(headers: list[str], rows: list[list[str]]) -> None:
+    zaman_index = [_normalize_header(value) for value in headers].index("ZAMAN")
+    values = [row[zaman_index].strip() for row in rows]
+    pages: dict[str, list[str]] = {}
+    for start in range(0, len(values), SITE_PAGE_ROWS):
+        page = values[start : start + SITE_PAGE_ROWS]
+        if len(page) >= MIN_JUDGED_PAGE_ROWS:
+            pages[f"rows {start + 1}-{start + len(page)}"] = page
+    if not pages:
+        return
+
+    bundle_kind = _zaman_kind(values)
+    page_kinds = {label: _zaman_kind(page) for label, page in pages.items()}
+    stale = [f"{label} mostly show {kind!r}" for label, kind in page_kinds.items() if kind != bundle_kind]
+    if stale:
+        raise InvestingCsvError(
+            f"fiyat.csv has stale pages: {'; '.join(stale)}, but the bundle mostly shows {bundle_kind!r} "
+            "in Zaman; reload the page and capture again"
+        )
+    if bundle_kind != "time":
+        return
+
+    def newest_time(page: list[str]) -> str:
+        return max(filter(ZAMAN_TIME_RE.fullmatch, page), key=_zaman_seconds)
+
+    newest_times = {label: newest_time(page) for label, page in pages.items()}
+    newest = newest_time(values)
+    stale = [
+        f"{label} end at {value}"
+        for label, value in newest_times.items()
+        if _zaman_seconds(newest) - _zaman_seconds(value) > MAX_PAGE_LAG_SECONDS
+    ]
+    if stale:
+        raise InvestingCsvError(
+            f"fiyat.csv has stale pages: {'; '.join(stale)}, but the bundle's newest Zaman is {newest}; "
+            "reload the page and capture again"
+        )
+
+    now = _now_istanbul()
+    if (
+        now.time() >= SESSION_OVER
+        and is_trading_session(now.date())
+        and not is_half_day_session(now.date())
+        and _zaman_seconds(newest) < _zaman_seconds(CLOSING_TRADES_FROM)
+    ):
+        raise InvestingCsvError(
+            f"fiyat.csv is stale: rows 1-{len(rows)} have no Zaman after {newest}, but the session is over "
+            f"and closing trades print from {CLOSING_TRADES_FROM}; reload the page and capture again "
+            "(if today closed early, the half day is missing from trading_calendar.py)"
+        )
 
 
 def validate_extracted_tables(payload: dict[str, Any], min_rows: int) -> dict[str, int]:
@@ -156,6 +237,8 @@ def validate_extracted_tables(payload: dict[str, Any], min_rows: int) -> dict[st
     conflicts = [name for name, symbols in company_symbols.items() if len(symbols) > 1]
     if conflicts:
         raise InvestingCsvError(f"symbol conflict for companies: {conflicts[:5]}")
+
+    _reject_stale_pages(tables["fiyat.csv"]["headers"], tables["fiyat.csv"]["rows"])
 
     return row_counts
 
