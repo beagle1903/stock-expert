@@ -14,7 +14,15 @@ from stock_expert.instrument_history import drop_other_company_bars
 from stock_expert.models import MarketSnapshot, PriceBar
 
 DAYS = [date(2026, 12, day) for day in (15, 16, 17, 18, 21, 22, 23)]
-TICKER_MAP = {"ISKENDERUN": "ISDMR", "KARDEMIR": "KRDMD", "BEYAZFILO": "BEYAZ", "BEYAZMOBILITE": "BEYAZ"}
+TICKER_MAP = {
+    "ISKENDERUN": "ISDMR",
+    "KARDEMIR": "KRDMD",
+    "BEYAZFILO": "BEYAZ",
+    "BEYAZMOBILITE": "BEYAZ",
+    "HEDEFHOLDINGAS": "HEDEF",
+    "SUMERVARLIKYONETIMAS": "SMRVA",
+    "ALARKOGYO": "ALGYO",
+}
 
 
 def _bars(ticker: str, closes: list[float]) -> list[PriceBar]:
@@ -33,6 +41,18 @@ class DropOtherCompanyBarsTests(unittest.TestCase):
     def test_history_starts_after_the_last_bar_of_another_company(self) -> None:
         names = ["Iskenderun", "Kardemir", "Kardemir", "Iskenderun", "Iskenderun"]
         self.assertEqual(self._kept("ISDMR", names), DAYS[3:5])
+
+    def test_fund_names_without_a_mapping_still_cut_the_history(self) -> None:
+        for ticker, fund, company in (
+            ("HEDEF", "Hedef Portfoy Yonetimi AS", "Hedef Holding A.Ş."),
+            ("HEDEF", "Hedef+Portfoy+Yonetimi+AS", "Hedef Holding A.Ş."),
+            ("SMRVA", "Tera Portfoy Yonetimi AS", "Sumer Varlik Yonetim AS"),
+            ("ALGYO", "Albaraka Portföy GYO", "Alarko GYO"),
+        ):
+            with self.subTest(fund=fund):
+                self.assertEqual(self._kept(ticker, [fund, company]), DAYS[1:2])
+                self.assertEqual(self._kept(ticker, [company, fund]), DAYS[1:2])
+                self.assertEqual(self._kept(ticker, [fund, fund]), DAYS[:2])
 
     def test_rename_unmapped_and_missing_names_keep_the_history(self) -> None:
         self.assertEqual(self._kept("BEYAZ", ["Beyaz Filo", "Beyaz Mobilite"]), DAYS[:2])

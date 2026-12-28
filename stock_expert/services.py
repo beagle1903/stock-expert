@@ -2600,12 +2600,15 @@ def review_output(
         ranking_context=ranking_context,
     )
 
+    # A ticker_map correction between the two snapshots: the signal-date pick or
+    # candidate is another company, so this session's return is not its outcome (#112).
+    other_company = tickers_with_another_company(settings, signal_date, review_date)
     if dry_run:
         target_prices = {bar.ticker: bar for bar in get_prices_for_date(settings, review_date)}
         recent = _pick_result_rows(generated_picks, target_prices, review_date)
     else:
         recent = get_pick_results(settings, signal_date, review_date)
-    recent_rows = [dict(row) for row in recent]
+    recent_rows = [dict(row) for row in recent if row["ticker"] not in other_company]
     signal_prices = get_prices_for_date(settings, signal_date)
     effective_pick_count = adaptive_default_pick_count(
         settings,
@@ -2631,9 +2634,6 @@ def review_output(
     # most sessions, so a few extra slots are reserved for unpicked winners that
     # ranked inside the near-cutoff band on the signal date.
     near_cutoff_slots = settings.near_cutoff_missed_mover_slots
-    # A ticker_map correction between the two snapshots: the signal-date candidate
-    # is another company, so this session's return is not its outcome (#112).
-    other_company = tickers_with_another_company(settings, signal_date, review_date)
     for mover in get_top_movers(settings, review_date, 1, limit=5000):
         if mover["ticker"] in picked_tickers:
             continue
@@ -2713,7 +2713,8 @@ def review_output(
     review_run_id = None
     if not dry_run:
         signal_snapshot_id = get_latest_snapshot_id(settings, signal_date)
-        target_prices = {bar.ticker: bar for bar in get_prices_for_date(settings, review_date)}
+        review_bars = get_prices_for_date(settings, review_date)
+        target_prices = {bar.ticker: bar for bar in review_bars if bar.ticker not in other_company}
         if recent_rows:
             score_picks = [
                 _with_selection_bucket(pick, "score_ranked")
@@ -2729,7 +2730,7 @@ def review_output(
                 ranked_candidates,
                 {pick.ticker for pick in score_picks},
                 bucketed_picks,
-                {ticker: bar for ticker, bar in target_prices.items() if ticker not in other_company},
+                target_prices,
                 limit=None,
             )
             review_run_id, created = persist_review_bundle(
@@ -2746,7 +2747,7 @@ def review_output(
                 strategy_version=_review_strategy_version(recent_rows),
                 pilot_target_prices=target_prices,
                 missed_movers=missed_top_movers,
-                universe_benchmark=universe_benchmark(target_prices.values()),
+                universe_benchmark=universe_benchmark(review_bars),
                 review_snapshot_id=get_latest_snapshot_id(settings, review_date),
             )
             if not created:

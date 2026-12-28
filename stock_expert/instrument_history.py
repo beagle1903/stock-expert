@@ -11,6 +11,11 @@ from stock_expert.database import get_stored_company_names
 from stock_expert.models import PriceBar
 
 
+# Funds that ticker_map.csv once put on an equity's ticker. They have no ticker now,
+# so their stored bars need naming here to be told apart from an unmapped rename.
+FORMERLY_MAPPED_FUNDS = frozenset({"HEDEFPORTFOYYONETIMIAS", "TERAPORTFOYYONETIMIAS", "ALBARAKAPORTFOYGYO"})
+
+
 @lru_cache(maxsize=4)
 def _cached_ticker_map(path: Path, modified_ns: int) -> dict[str, str]:
     return _load_ticker_map(path)
@@ -21,11 +26,16 @@ def _ticker_map(settings: Settings) -> dict[str, str]:
     return _cached_ticker_map(path, path.stat().st_mtime_ns) if path.exists() else {}
 
 
+def _owner(name: str, ticker_map: Mapping[str, str]) -> str | None:
+    key = _normalize_key(name)
+    return f"fund:{key}" if key in FORMERLY_MAPPED_FUNDS else _resolve_ticker(ticker_map, name)
+
+
 def _different_companies(name: str | None, other: str | None, ticker_map: Mapping[str, str]) -> bool:
-    """True when two stored names map to different tickers; a rename or an unmapped name is not a difference."""
+    """True when two stored names have different known owners; a rename or an unmapped name is not a difference."""
     if not name or not other or _normalize_key(name) == _normalize_key(other):
         return False
-    owner, other_owner = _resolve_ticker(ticker_map, name), _resolve_ticker(ticker_map, other)
+    owner, other_owner = _owner(name, ticker_map), _owner(other, ticker_map)
     return bool(owner and other_owner and owner != other_owner)
 
 

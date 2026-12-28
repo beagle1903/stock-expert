@@ -191,6 +191,27 @@ class DeepCandidateOutcomeTests(DeepOutcomeTestCase):
         self.assertTrue(movers)
         self.assertEqual({row["attribution"]["candidate_rank"] for row in movers}, {None})
 
+    def test_a_pick_that_changed_company_has_no_primary_or_pilot_return(self) -> None:
+        self._review(self.settings, dry_run=True)
+        with connect(self.settings) as conn:
+            picks = [row[0] for row in conn.execute("SELECT ticker FROM picks ORDER BY score DESC")]
+        changed = picks[0]
+        self._map_new_company(self.settings, changed)
+        performance = json.loads(review_output(self.settings, TRADE_DATE))["performance"]
+
+        self.assertEqual(performance["evaluation_status"], "missing_price_outcomes")
+        self.assertEqual((performance["pick_count"], performance["missing_price_count"]), (len(picks) - 1, 1))
+        with connect(self.settings) as conn:
+            stored = {row[0] for row in conn.execute("SELECT ticker FROM review_pick_results")}
+            pilot = conn.execute(
+                "SELECT ticker, return_pct FROM strategy_pilot_picks WHERE review_date IS NOT NULL"
+            ).fetchall()
+            universe = conn.execute("SELECT universe_size FROM review_universe_benchmarks").fetchone()[0]
+        self.assertEqual(stored, set(picks) - {changed})
+        self.assertIn(changed, {row[0] for row in pilot})
+        self.assertEqual({row[0] for row in pilot if row[1] is None}, {changed})
+        self.assertEqual(universe, len(TICKERS))
+
     def test_include_deep_adds_rows_with_the_same_columns_and_sessions(self) -> None:
         self._review(self.settings)
         top = [dict(row) for row in get_candidate_outcomes(self.settings)]
