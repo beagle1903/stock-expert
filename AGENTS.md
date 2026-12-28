@@ -10,7 +10,7 @@ Stock Expert is a Python CLI that ranks BIST (Borsa Istanbul) buy-at-open / sell
 
 1. `AGENTS.md` (this file)
 2. `memory.md`: decisions and gotchas that are expensive to rediscover
-3. `docs/tasks/current.md`
+3. Open GitHub issues (`gh issue list`): the current work
 4. `docs/context/project.md`
 5. `docs/conventions.md`: commands, architecture invariants, code conventions
 
