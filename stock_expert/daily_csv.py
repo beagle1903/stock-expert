@@ -415,6 +415,86 @@ def _validate_live_ticker_coverage(source_rows: int, eligible_rows: int, distinc
     return coverage
 
 
+CsvRow = dict[str, str]
+
+
+def _rows_by_symbol(rows: list[CsvRow]) -> dict[str, CsvRow] | None:
+    """Rows keyed by source symbol, or None unless each row has its own single valid symbol."""
+    keyed: dict[str, CsvRow] = {}
+    for row in rows:
+        symbols, _ = _row_source_symbols(row)
+        if len(symbols) != 1 or symbols & keyed.keys():
+            return None
+        keyed[symbols.pop()] = row
+    return keyed
+
+
+def _join_tables(
+    fiyat: list[CsvRow],
+    performans: list[CsvRow],
+    teknik: list[CsvRow],
+    temel: list[CsvRow],
+    decimal_separator: str,
+) -> tuple[dict[int, tuple[CsvRow, CsvRow, CsvRow]], set[int]]:
+    """Match each fiyat row to its own row in the other three tables (#106).
+
+    Investing.com lists several instruments under one display name, so a name used
+    once in every table joins by name, and a repeated name joins by source symbol.
+    Without symbols it joins by row position, only when all tables list the same
+    names in the same order and the daily change agrees. Such rows cannot be told
+    apart by name, so only the one with the highest average traded value keeps it.
+
+    Returns the joined rows by fiyat index and the indexes of rejected duplicates.
+    A name missing from a table is in neither.
+    """
+    tables = (fiyat, performans, teknik, temel)
+    names = [[_normalize_key(row.get("ISIM", "")) for row in table] for table in tables]
+    positions: list[dict[str, list[int]]] = []
+    for table_names in names:
+        by_name: dict[str, list[int]] = {}
+        for index, name in enumerate(table_names):
+            if name:
+                by_name.setdefault(name, []).append(index)
+        positions.append(by_name)
+    same_order = all(table_names == names[0] for table_names in names[1:])
+
+    joined: dict[int, tuple[CsvRow, CsvRow, CsvRow]] = {}
+    rejected: set[int] = set()
+    for name, indexes in positions[0].items():
+        groups = [by_name.get(name, []) for by_name in positions]
+        if not all(groups):
+            continue
+        if all(len(group) == 1 for group in groups):
+            joined[indexes[0]] = (performans[groups[1][0]], teknik[groups[2][0]], temel[groups[3][0]])
+            continue
+
+        by_symbol = [_rows_by_symbol([table[i] for i in group]) for table, group in zip(tables, groups)]
+        if all(keyed is not None and keyed.keys() == by_symbol[0].keys() for keyed in by_symbol):
+            for index, symbol in zip(indexes, by_symbol[0]):
+                joined[index] = (by_symbol[1][symbol], by_symbol[2][symbol], by_symbol[3][symbol])
+            continue
+
+        rejected.update(indexes)
+        if not same_order or any(
+            _parse_optional_number(fiyat[i].get("FARK", ""), decimal_separator)
+            != _parse_optional_number(performans[i].get("GUNLUK", ""), decimal_separator)
+            for i in indexes
+        ):
+            continue
+        traded_value = {
+            i: _parse_optional_number(fiyat[i].get("SON", ""), decimal_separator)
+            * _parse_optional_number(temel[i].get("ORTALAMAHACIM3AY", ""), decimal_separator)
+            for i in indexes
+        }
+        highest = max(traded_value.values())
+        main_rows = [i for i, value in traded_value.items() if value == highest]
+        if highest > 0 and len(main_rows) == 1:
+            main = main_rows[0]
+            joined[main] = (performans[main], teknik[main], temel[main])
+            rejected.discard(main)
+    return joined, rejected
+
+
 def import_daily_csv_command(
     settings: Settings,
     snapshot_date: str,
@@ -434,9 +514,7 @@ def import_daily_csv_command(
     validate_market_date(market_check, allow_mismatch=allow_market_date_mismatch)
     market_date_override = allow_market_date_mismatch and market_date_problem(market_check) is not None
 
-    performans_map = {_normalize_key(row.get("ISIM", "")): row for row in performans if row.get("ISIM")}
-    teknik_map = {_normalize_key(row.get("ISIM", "")): row for row in teknik if row.get("ISIM")}
-    temel_map = {_normalize_key(row.get("ISIM", "")): row for row in temel if row.get("ISIM")}
+    joined_rows, duplicate_rows = _join_tables(fiyat, performans, teknik, temel, decimal_separator)
 
     snapshots: list[MarketSnapshot] = []
     price_rows: list[tuple[str, date, float, float, float]] = []
@@ -448,6 +526,7 @@ def import_daily_csv_command(
     skipped_malformed_count = 0
     skipped_stale_count = 0
     skipped_symbol_conflict_count = 0
+    skipped_duplicate_name_count = 0
     invalid_symbol_count = 0
     source_map_disagreement_count = 0
     unmapped_names: list[str] = []
@@ -465,11 +544,15 @@ def import_daily_csv_command(
         if row_index in market_check.stale_rows:
             skipped_stale_count += 1
             continue
-        perf = performans_map.get(key)
-        tech = teknik_map.get(key)
-        fund = temel_map.get(key)
-        if not perf or not tech or not fund:
+        if row_index in duplicate_rows:
+            skipped_duplicate_name_count += 1
+            skipped_unmapped_count += 1
+            unmapped_names.append(company_name)
             continue
+        joined = joined_rows.get(row_index)
+        if joined is None:
+            continue
+        perf, tech, fund = joined
 
         source_symbols, had_invalid = _collect_source_symbols(row, perf, tech, fund)
         if had_invalid:
@@ -593,6 +676,7 @@ def import_daily_csv_command(
             "source_symbol_count": source_symbol_count,
             "ticker_map_fallback_count": ticker_map_fallback_count,
             "skipped_symbol_conflict_count": skipped_symbol_conflict_count,
+            "skipped_duplicate_name_count": skipped_duplicate_name_count,
             "invalid_symbol_count": invalid_symbol_count,
             "source_map_disagreement_count": source_map_disagreement_count,
             "skipped_non_equity_count": skipped_non_equity_count,

@@ -445,6 +445,17 @@ class DailyCsvImportTests(unittest.TestCase):
                 self.assertEqual(_resolve_ticker(ticker_map, name), "BEYAZ")
         self.assertEqual(_resolve_ticker(ticker_map, "Vestel Beyaz"), "VESBE")
 
+    def test_repo_ticker_map_separates_is_bankasi_share_classes(self) -> None:
+        ticker_map = _load_ticker_map(Path(__file__).resolve().parent.parent / "data" / "ticker_map.csv")
+
+        for name, ticker in (
+            ("Türkiye İş Bankası", "ISCTR"),
+            ("Türkiye İş Bankası A", "ISATR"),
+            ("Türkiye İş Bankası B", "ISBTR"),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(_resolve_ticker(ticker_map, name), ticker)
+
     def test_large_live_import_rejects_low_ticker_coverage(self) -> None:
         with self.assertRaisesRegex(DailyCsvError, "ticker coverage is too low"):
             _validate_live_ticker_coverage(source_rows=653, eligible_rows=634, distinct_tickers=402)
@@ -766,6 +777,111 @@ class DailyCsvImportTests(unittest.TestCase):
         self.assertEqual(snapshots[0].ticker, "ADEL")
         self.assertEqual(snapshots[0].company_name, "Adel")
         self.assertEqual(self._mapping_failure_names(payload["snapshot_id"]), ["Other Co"])
+
+    def _write_duplicate_name_bundle(
+        self,
+        *,
+        performans_order: tuple[int, ...] = (0, 1, 2),
+        teknik_order: tuple[int, ...] = (0, 1, 2),
+        zaman: tuple[str, str, str] = ("21/04", "21/04", "21/04"),
+        symbols: tuple[str, str, str] | None = None,
+        average_volumes: tuple[str, str, str] = ("3,76M", "1,00M", "84,24M"),
+    ) -> None:
+        """Rows 0 and 2 share the name Adel; row 2 is the traded equity, row 0 a thin listing."""
+        self._write_ticker_map()
+        names = ("Adel", "Other Co", "Adel")
+        prices = ("7,03", "10,00", "14,54")
+        changes = ("0,00", "1,00", "-0,55")
+        weekly = ("-0,14", "1,00", "-4,15")
+        technical = ("Güçlü Al", "Al", "Güçlü Sat")
+
+        def write(filename: str, headers: list[str], rows: list[list[str]], order: tuple[int, ...]) -> None:
+            if symbols:
+                headers = ["Kod", *headers]
+                rows = [[symbol, *row] for symbol, row in zip(symbols, rows)]
+            self._write_csv_rows(filename, headers, [rows[index] for index in order])
+
+        write(
+            "fiyat.csv",
+            ["İsim", "Son", " Yüksek", " Düşük", "Fark", "Fark %", "Hac.", "Zaman"],
+            [
+                [names[i], prices[i], prices[i], prices[i], "0,00", f"{changes[i]}%", "1,00M", zaman[i]]
+                for i in range(3)
+            ],
+            (0, 1, 2),
+        )
+        write(
+            "performans.csv",
+            ["İsim", "Günlük", "Haftalık", " 1 Aylık", "YTD", "1 Yıllık", "3 Yıllık"],
+            [[names[i], f"{changes[i]}%", weekly[i], "1,00", "1,00", "1,00", "1,00"] for i in range(3)],
+            performans_order,
+        )
+        write(
+            "teknik.csv",
+            ["İsim", "Saatlik", "Günlük", "Haftalık", "Aylık"],
+            [[names[i], "Al", technical[i], "Al", "Al"] for i in range(3)],
+            teknik_order,
+        )
+        write(
+            "temel.csv",
+            ["İsim", "Ortalama Hacim (3Ay)", "Piyasa değeri", "Gelir", "Fiyat / Kazanç Oranı", "Beta"],
+            [[names[i], average_volumes[i], "1,00Mlr", "1,00B", "10,00", "1,00"] for i in range(3)],
+            (0, 1, 2),
+        )
+
+    def _import_duplicates(self) -> tuple[dict[str, object], dict[str, MarketSnapshot]]:
+        payload = json.loads(import_daily_csv_command(self.settings, "2026-04-21"))
+        rows = get_market_snapshots_for_date(self.settings, date(2026, 4, 21))
+        return payload, {row.ticker: row for row in rows}
+
+    def test_duplicate_name_keeps_the_traded_equity_with_its_own_evidence(self) -> None:
+        self._write_duplicate_name_bundle()
+
+        payload, rows = self._import_duplicates()
+
+        self.assertEqual(set(rows), {"ADEL"})
+        equity = rows["ADEL"]
+        self.assertEqual(equity.last_price, 14.54)
+        self.assertEqual(equity.weekly_perf_pct, -4.15)
+        self.assertEqual(equity.technical_daily, "Güçlü Sat")
+        self.assertEqual(equity.avg_volume_3m, 84_240_000)
+        self.assertEqual(payload["skipped_duplicate_name_count"], 1)
+        self.assertEqual(payload["skipped_unmapped_count"], 2)
+        self.assertEqual(self._mapping_failure_names(payload["snapshot_id"]), ["Adel", "Other Co"])
+
+    def test_duplicate_name_never_promotes_the_other_listing_when_the_equity_is_stale(self) -> None:
+        self._write_duplicate_name_bundle(zaman=("21/04", "21/04", "17/04"))
+
+        payload, rows = self._import_duplicates()
+
+        self.assertEqual(rows, {})
+        self.assertEqual(payload["skipped_stale_count"], 1)
+        self.assertEqual(payload["skipped_duplicate_name_count"], 1)
+
+    def test_duplicate_name_is_skipped_when_the_rows_cannot_be_matched(self) -> None:
+        cases = {
+            "daily change contradicts row order": {"performans_order": (2, 1, 0)},
+            "table is sorted differently": {"teknik_order": (1, 0, 2)},
+            "no clear main listing": {"average_volumes": ("", "1,00M", "")},
+        }
+        for label, options in cases.items():
+            with self.subTest(label):
+                self._write_duplicate_name_bundle(**options)
+                payload, rows = self._import_duplicates()
+                self.assertEqual(rows, {})
+                self.assertEqual(payload["skipped_duplicate_name_count"], 2)
+
+    def test_duplicate_names_with_source_symbols_join_by_symbol(self) -> None:
+        self._write_duplicate_name_bundle(
+            symbols=("ADELX", "OTHER", "ADEL"), performans_order=(2, 1, 0), teknik_order=(1, 2, 0)
+        )
+
+        payload, rows = self._import_duplicates()
+
+        self.assertEqual(set(rows), {"ADELX", "OTHER", "ADEL"})
+        self.assertEqual((rows["ADEL"].weekly_perf_pct, rows["ADEL"].technical_daily), (-4.15, "Güçlü Sat"))
+        self.assertEqual((rows["ADELX"].weekly_perf_pct, rows["ADELX"].technical_daily), (-0.14, "Güçlü Al"))
+        self.assertEqual(payload["skipped_duplicate_name_count"], 0)
 
     def test_malformed_first_row_does_not_reserve_ticker_for_later_valid_row(self) -> None:
         self._write_csv_rows(
