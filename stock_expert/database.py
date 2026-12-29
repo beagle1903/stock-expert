@@ -328,6 +328,12 @@ BEGIN
     SELECT RAISE(ABORT, 'llm_strategy_runs rows are immutable evidence');
 END;
 
+CREATE TRIGGER IF NOT EXISTS llm_strategy_runs_no_delete
+BEFORE DELETE ON llm_strategy_runs
+BEGIN
+    SELECT RAISE(ABORT, 'llm_strategy_runs rows are immutable evidence');
+END;
+
 CREATE TABLE IF NOT EXISTS review_universe_benchmarks (
     review_run_id INTEGER PRIMARY KEY,
     review_date TEXT NOT NULL,

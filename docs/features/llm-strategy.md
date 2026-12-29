@@ -142,6 +142,12 @@ An `invalid` or `error` row is permanent for that key: a rerun returns the
 existing row and does not call the model again. That is why retries happen
 inside the call, before the insert.
 
+Rows can be neither updated nor deleted: the `llm_strategy_runs_immutable` and
+`llm_strategy_runs_no_delete` triggers abort both. `init_db` also adds the
+triggers to existing databases. Like the other no-delete triggers, this one does
+not stop a hand-written `INSERT OR REPLACE` (SQLite needs `recursive_triggers`
+for that); no code here uses one on this table.
+
 ## Rules for step 3
 
 - Forward-only: never run the LLM arm for historical signal dates (no
@@ -182,11 +188,12 @@ and the reason appears in the routine output:
 | --- | --- |
 | `empty_basket` | The operational basket is empty (no signals, no snapshot, or zero picks). |
 | `reviewed_session` | This LLM pilot already has a reviewed session for the snapshot; its baskets are immutable. |
-| (reuse, `reused_stored_run`) | An `llm_strategy_runs` row exists for (snapshot, model, prompt version): its stored answer is republished without a call (`outcome: reused`), whatever its status. Reuse needs no key and no network. |
+| `prompt_mismatch` | An `llm_strategy_runs` row exists for (snapshot, model, prompt version), but its `prompt_hash` differs from the current prompt's, so the stored answer is not evidence for this prompt. No call is made and the row is unchanged. `skip_detail` names the run and both hashes; bump `PROMPT_VERSION` if the prompt text changed. |
+| (reuse, `reused_stored_run`) | An `llm_strategy_runs` row exists for (snapshot, model, prompt version) with the same `prompt_hash`: its stored answer is republished without a call (`outcome: reused`), whatever its status. Reuse needs no key and no network. |
 | (reuse, `reused_identical_prompt`) | Every `routine` imports a new snapshot, so a same-day rerun is a new snapshot. The prompt (`build_rerank_prompt` + `prompt_hash`) is computed first; if the latest run for the same signal date, model, and prompt version has the same `prompt_hash` and status `ok` or `invalid` (a model answer), no call is made. A new insert-once row for the new snapshot copies its status, raw response, parsed picks, reasoning, tokens, cost, latency, `request_params` (messages, finish reason), and its original `created_at` (the time of the real call, not of the copy), with `request_params.client.reused_from_run_id` = the source run id. An `error` run is never copied (the model never answered), so a later snapshot may call again. A different `prompt_hash` (the CSV data changed) is a legitimate new call. Needs no key and no network. |
 | `missing_api_key` | `OPENROUTER_API_KEY` is unset or blank. |
 | `historical_signal_date` | Forward-only guard: the model is called only when the target trade date is strictly after the machine-local `date.today()`. On or after the target day (including an evening `routine --date <signal date>`, which could see that session's outcome) no call is made. No backfill. The two reuse paths above come first because they only replay answers from calls that passed this guard. |
-| `runner_exception` | The runner raised, or returned a record for another snapshot/model/prompt. Nothing is stored. |
+| `runner_exception` | The prompt could not be built, the runner raised, or it returned a record for another snapshot/model/prompt. Nothing is stored. |
 | `publication_failed` | The publication transaction with LLM rows failed; it rolled back as a whole and the quant basket was published again on its own. Then, for a fresh call or copy, the run record alone is inserted (insert-once) in its own small transaction so a paid answer is not lost and a later same-day snapshot can copy it; no pilot state or baskets are written. `skip_detail` carries the scrubbed exception type and message (for example `IntegrityError: ...` versus `OperationalError: database is locked`) and whether the run record was saved; a save failure is reported, never raised. |
 
 `dry_run` is also recorded on the in-memory outcome if a caller passes one to
@@ -240,6 +247,9 @@ comparison:
   `prompt_tokens`, `completion_tokens`, `cost_usd`, `latency_ms`,
   `finish_reason`, `error_message`; or `{"status": "skipped", "skip_reason":
   ...}` when nothing is stored (the in-memory reason, else `not_run`).
+  When a run is stored but this publication skipped the arm (`reviewed_session`,
+  `prompt_mismatch`), the stored fields are printed with `skip_reason` and any
+  `skip_detail` added; after a `prompt_mismatch` those picks have no basket.
   Reasoning text and rationales are stored but not printed.
 - `evidence`: since `started_signal_date`, `sessions` (complete paired
   sessions), `llm_session_wins` (LLM average return strictly above quant),
