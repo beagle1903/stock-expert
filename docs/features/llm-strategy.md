@@ -82,7 +82,10 @@ new `model_id`; stored rows are never edited.
 
 ## Prompt (`stock_expert/llm_strategy.py`)
 
-- `PROMPT_VERSION = "rerank-v1"`.
+- `PROMPT_VERSION = "rerank-v1"`. Any change to the prompt text, candidate
+  fields, or response schema needs a new version, because evidence is grouped by
+  it. `PINNED_PROMPT_HASHES` in `tests/test_llm_strategy.py` fails otherwise; add
+  an entry for the new version and never edit an old one.
 - Input: the quant shortlist in quant order (`PickRow` objects). Each candidate
   carries only point-in-time snapshot features already on the quant row:
   `quant_rank`, `ticker`, `score`, `momentum`, `volume`, `risk`, `technical`,
