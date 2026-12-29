@@ -53,6 +53,12 @@ def pick(ticker: str, score: float, **overrides: object) -> PickRow:
     return replace(row, **overrides)
 
 
+# prompt_hash of one fixed input per PROMPT_VERSION. Stored evidence is grouped by
+# version, so never edit an entry: a prompt change needs a new version and entry.
+PINNED_PROMPT_HASHES = {
+    "rerank-v1": "773e7874c199cda0c446b740078ff28038cabdb2735ca69321ca0ac0925336c2",
+}
+
 CANDIDATES = [pick("AAA", 0.9), pick("BBB", 0.8), pick("CCC", 0.7), pick("DDD", 0.6)]
 TICKERS = ["AAA", "BBB", "CCC", "DDD"]
 
@@ -133,6 +139,26 @@ class PromptTests(unittest.TestCase):
         self.assertNotEqual(
             prompt_hash(build_rerank_prompt(CANDIDATES, 3, SIGNAL_DATE, TRADE_DATE), response_schema(3)),
             first,
+        )
+
+    def test_prompt_change_needs_a_new_prompt_version(self) -> None:
+        shared = {
+            "momentum": 0.61234567, "volume": 0.4, "risk": "medium", "technical": 0.04, "fundamental": 0.01,
+            "quality": None, "setup_penalty": -0.0, "ma_trend": 0.75, "liquidity": 1.0,
+        }
+        candidates = [{"ticker": "AAA", "score": 0.9, **shared}, {"ticker": "BBB", "score": 0.8, **shared}]
+        current = prompt_hash(
+            build_rerank_prompt(candidates, 2, date(2026, 4, 20), date(2026, 4, 21)), response_schema(2)
+        )
+
+        self.assertIn(
+            PROMPT_VERSION, PINNED_PROMPT_HASHES, f"add the new PROMPT_VERSION with its prompt hash {current}"
+        )
+        self.assertEqual(
+            current,
+            PINNED_PROMPT_HASHES[PROMPT_VERSION],
+            "the prompt or response schema changed: bump PROMPT_VERSION and add a new entry, "
+            "do not edit the existing one",
         )
 
     def test_schema_is_strict(self) -> None:
