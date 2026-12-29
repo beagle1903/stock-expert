@@ -173,6 +173,7 @@ OPERATIONAL_BUCKET_SLOTS = BucketSlots(core_momentum=2, breakout_technical=2, co
 LLM_SKIP_DRY_RUN = "dry_run"
 LLM_SKIP_EMPTY_BASKET = "empty_basket"
 LLM_SKIP_REVIEWED_SESSION = "reviewed_session"
+LLM_SKIP_PROMPT_MISMATCH = "prompt_mismatch"
 LLM_SKIP_MISSING_API_KEY = "missing_api_key"
 LLM_SKIP_HISTORICAL_SIGNAL_DATE = "historical_signal_date"
 LLM_SKIP_RUNNER_EXCEPTION = "runner_exception"
@@ -192,9 +193,9 @@ class LlmShadowRun:
     the machine-local ``date.today()``.
 
     ``outcome`` is ``not_attempted``, ``called`` (a fresh record was built),
-    ``reused`` (a stored run for this snapshot, model, and prompt version was
-    republished without a call), or ``skipped`` (see ``skip_reason``; nothing
-    was stored and nothing was sent).
+    ``reused`` (a stored run for this snapshot, model, prompt version, and
+    prompt hash was republished without a call), or ``skipped`` (see
+    ``skip_reason``; nothing was stored and nothing was sent).
     """
 
     today: date | None = None
@@ -901,9 +902,27 @@ def _prepare_llm_shadow(
     if get_strategy_pilot_sessions(settings, pilot_name, signal_snapshot_id=snapshot_id):
         llm_shadow.skip(LLM_SKIP_REVIEWED_SESSION)
         return None
+    shortlist = ranked[:LLM_SHORTLIST_SIZE]
+    basket_size = len(operational_basket)
+    try:
+        messages = build_rerank_prompt(shortlist, basket_size, signal_date, target_trade_date)
+        current_hash = prompt_hash(messages, response_schema(basket_size))
+    except Exception as exc:  # noqa: BLE001 - the shadow arm never blocks quant picks
+        llm_shadow.skip(LLM_SKIP_RUNNER_EXCEPTION, f"{type(exc).__name__}: {exc}")
+        return None
     stored = get_llm_strategy_run(settings, snapshot_id, settings.llm_model, PROMPT_VERSION)
     record: LlmStrategyRunRecord | None = None
     if stored is not None:
+        stored_hash = str(stored["prompt_hash"])
+        if stored_hash != current_hash:
+            # The stored answer is not evidence for this prompt, and its
+            # insert-once row blocks a new one under the same PROMPT_VERSION.
+            llm_shadow.skip(
+                LLM_SKIP_PROMPT_MISMATCH,
+                f"stored run {stored['id']} has prompt_hash {stored_hash[:12]}, current prompt is "
+                f"{current_hash[:12]}; bump PROMPT_VERSION if the prompt text changed",
+            )
+            return None
         # Insert-once evidence: republish the stored answer, never call again.
         llm_shadow.outcome = "reused"
         llm_shadow.reuse_reason = LLM_REUSED_STORED_RUN
@@ -912,14 +931,6 @@ def _prepare_llm_shadow(
         parsed_picks = stored["parsed_picks"]
         candidate_tickers = list(stored["candidate_tickers"])
     else:
-        shortlist = ranked[:LLM_SHORTLIST_SIZE]
-        basket_size = len(operational_basket)
-        try:
-            messages = build_rerank_prompt(shortlist, basket_size, signal_date, target_trade_date)
-            current_hash = prompt_hash(messages, response_schema(basket_size))
-        except Exception as exc:  # noqa: BLE001 - the shadow arm never blocks quant picks
-            llm_shadow.skip(LLM_SKIP_RUNNER_EXCEPTION, f"{type(exc).__name__}: {exc}")
-            return None
         # A same-day re-import is a new snapshot. If it produces the exact same
         # prompt, copy the earlier model answer instead of re-rolling it.
         earlier = find_llm_strategy_run_for_prompt(

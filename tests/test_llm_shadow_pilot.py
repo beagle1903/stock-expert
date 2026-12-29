@@ -377,7 +377,9 @@ class LlmShadowPublicationTests(LlmShadowPilotTestCase):
 
         second = FakeRunner("error")
         # Reuse needs no key and no network.
-        _, llm_shadow = self._publish(settings, runner=second, today=date(2026, 12, 1))
+        _, llm_shadow = self._publish(
+            replace(settings, openrouter_api_key=None), runner=second, today=date(2026, 12, 1)
+        )
 
         self.assertEqual(second.calls, [])
         self.assertEqual(llm_shadow.outcome, "reused")
@@ -386,6 +388,59 @@ class LlmShadowPublicationTests(LlmShadowPilotTestCase):
             before,
         )
         self.assertEqual([tuple(row) for row in self._llm_baskets(settings)], baskets_before)
+        self.assertEqual(self._llm_counts(settings)["runs"], 1)
+
+    def test_rerun_with_a_changed_prompt_skips_instead_of_reusing_the_stored_run(self) -> None:
+        settings = self._settings("prompt_mismatch")
+        self._seed(settings)
+        first_picks, _ = self._publish(settings, runner=FakeRunner("ok"))
+        before = get_llm_strategy_run(settings, self._snapshot_id(settings), MODEL_A, PROMPT_VERSION)
+        assert before is not None
+        persisted_before = self._persisted_picks(settings)
+        self.assertTrue(self._llm_baskets(settings))
+        changed_hashes: list[str] = []
+
+        def changed_prompt(candidates, basket_size, signal_date, target_trade_date):
+            messages = build_rerank_prompt(candidates, basket_size, signal_date, target_trade_date)
+            messages[0] = {**messages[0], "content": messages[0]["content"] + " Changed."}
+            changed_hashes.append(prompt_hash(messages, response_schema(basket_size)))
+            return messages
+
+        second = FakeRunner("ok")
+        with patch("stock_expert.services.build_rerank_prompt", side_effect=changed_prompt):
+            picks, llm_shadow = self._publish(settings, runner=second)
+
+        self.assertEqual(second.calls, [])
+        self.assertEqual(llm_shadow.outcome, "skipped")
+        self.assertEqual(llm_shadow.skip_reason, "prompt_mismatch")
+        self.assertIsNone(llm_shadow.reuse_reason)
+        for text in (f"run {before['id']} ", before["prompt_hash"][:12], changed_hashes[0][:12], "PROMPT_VERSION"):
+            self.assertIn(text, llm_shadow.skip_detail)
+        self.assertEqual(
+            get_llm_strategy_run(settings, self._snapshot_id(settings), MODEL_A, PROMPT_VERSION),
+            before,
+        )
+        self.assertEqual(self._llm_counts(settings)["runs"], 1)
+        self.assertEqual(picks, first_picks)
+        self.assertEqual(self._persisted_picks(settings), persisted_before)
+        self.assertEqual(self._llm_baskets(settings), [])
+        report = json.loads(llm_shadow_pilot_output(settings, SIGNAL_DATE, llm_shadow=llm_shadow))
+        self.assertEqual(report["run"]["skip_reason"], "prompt_mismatch")
+        self.assertEqual(report["run"]["skip_detail"], llm_shadow.skip_detail)
+        self.assertFalse(report["run"]["reused"])
+
+    def test_prompt_build_failure_with_a_stored_run_is_a_runner_exception_skip(self) -> None:
+        settings = self._settings("prompt_failure")
+        self._seed(settings)
+        first_picks, _ = self._publish(settings, runner=FakeRunner("ok"))
+
+        second = FakeRunner("ok")
+        with patch("stock_expert.services.build_rerank_prompt", side_effect=ValueError("bad prompt")):
+            picks, llm_shadow = self._publish(settings, runner=second)
+
+        self.assertEqual(second.calls, [])
+        self.assertEqual(llm_shadow.skip_reason, "runner_exception")
+        self.assertEqual(picks, first_picks)
         self.assertEqual(self._llm_counts(settings)["runs"], 1)
 
     def test_same_day_reimport_with_identical_prompt_copies_the_answer(self) -> None:
@@ -635,6 +690,27 @@ class LlmShadowPublicationTests(LlmShadowPilotTestCase):
 
         replace_picks_for_date(settings, [], SIGNAL_DATE, snapshot_id=self._snapshot_id(settings))
 
+        self.assertEqual([tuple(row) for row in self._llm_baskets(settings)], before)
+
+    def test_changed_prompt_after_review_keeps_the_reviewed_llm_baskets(self) -> None:
+        settings = self._settings("mismatch_reviewed")
+        self._seed(settings)
+        self._publish(settings, runner=FakeRunner("ok"))
+        self._seed_review_day(settings)
+        review_output(settings, TRADE_DATE)
+        before = [tuple(row) for row in self._llm_baskets(settings)]
+        self.assertTrue(before)
+
+        second = FakeRunner("ok")
+        changed = [{"role": "user", "content": "changed prompt"}]
+        llm_shadow = LlmShadowRun(today=SIGNAL_DATE, runner=second)
+        # The bucketed pilot's own guard refuses to republish a reviewed snapshot.
+        with patch("stock_expert.services.build_rerank_prompt", return_value=changed):
+            with self.assertRaisesRegex(ValueError, "reviewed pilot basket is immutable"):
+                generate_picks(settings, SIGNAL_DATE, llm_shadow=llm_shadow)
+
+        self.assertEqual(second.calls, [])
+        self.assertEqual(llm_shadow.skip_reason, "reviewed_session")
         self.assertEqual([tuple(row) for row in self._llm_baskets(settings)], before)
 
     def test_llm_rows_publish_when_the_bucketed_pilot_does_not_apply(self) -> None:

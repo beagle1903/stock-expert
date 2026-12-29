@@ -98,6 +98,7 @@ class LlmStrategySchemaTests(unittest.TestCase):
                 for row in conn.execute("SELECT type, name FROM sqlite_master")
             }
         self.assertIn(("trigger", "llm_strategy_runs_immutable"), names)
+        self.assertIn(("trigger", "llm_strategy_runs_no_delete"), names)
         self.assertIn(("index", "idx_llm_strategy_runs_signal_date"), names)
 
     def test_migration_backfills_quant_and_keeps_rows(self) -> None:
@@ -328,6 +329,40 @@ class LlmStrategySchemaTests(unittest.TestCase):
         stored = get_llm_strategy_run(self.settings, snapshot_id, "test-model", "v1")
         assert stored is not None
         self.assertEqual(stored["status"], "ok")
+
+    def test_delete_is_rejected_by_trigger(self) -> None:
+        init_db(self.settings)
+        snapshot_id = create_snapshot_run(self.settings, date(2026, 4, 20), "daily_csv", "data")
+        run_id = insert_llm_strategy_run(self.settings, self._record(snapshot_id))
+        before = get_llm_strategy_run(self.settings, snapshot_id, "test-model", "v1")
+
+        with closing(self._connect()) as conn:
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "immutable"):
+                conn.execute("DELETE FROM llm_strategy_runs WHERE id = ?", (run_id,))
+            conn.commit()
+
+        self.assertIsNotNone(before)
+        self.assertEqual(get_llm_strategy_run(self.settings, snapshot_id, "test-model", "v1"), before)
+
+    def test_existing_db_gets_the_delete_trigger_without_a_version_bump(self) -> None:
+        init_db(self.settings)
+        snapshot_id = create_snapshot_run(self.settings, date(2026, 4, 20), "daily_csv", "data")
+        insert_llm_strategy_run(self.settings, self._record(snapshot_id))
+        before = get_llm_strategy_run(self.settings, snapshot_id, "test-model", "v1")
+        with closing(self._connect()) as conn:
+            conn.execute("DROP TRIGGER llm_strategy_runs_no_delete")
+            conn.commit()
+            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 4)
+
+        init_db(self.settings)
+
+        with closing(self._connect()) as conn:
+            with self.assertRaisesRegex(sqlite3.IntegrityError, "immutable"):
+                conn.execute("DELETE FROM llm_strategy_runs")
+            conn.commit()
+            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 4)
+        self.assertIsNotNone(before)
+        self.assertEqual(get_llm_strategy_run(self.settings, snapshot_id, "test-model", "v1"), before)
 
     def test_invalid_status_and_shapes_are_rejected(self) -> None:
         init_db(self.settings)
