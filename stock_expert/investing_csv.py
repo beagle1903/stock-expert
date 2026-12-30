@@ -105,7 +105,7 @@ def _published_headers(
 
 
 def _now_istanbul() -> datetime:
-    """The validation moment (patched in tests); a fixed offset because Windows has no tzdata."""
+    """The current Istanbul time (patched in tests); a fixed offset because Windows has no tzdata."""
     return datetime.now(timezone(timedelta(hours=3)))
 
 
