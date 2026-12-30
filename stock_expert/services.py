@@ -68,6 +68,7 @@ from stock_expert.database import (
 )
 from stock_expert.factor_evidence import top_three_evidence_gate
 from stock_expert.instrument_history import own_price_history, tickers_with_another_company
+from stock_expert.investing_csv import _now_istanbul
 from stock_expert.llm_strategy import PROMPT_VERSION, build_rerank_prompt, prompt_hash, response_schema, run_rerank
 from stock_expert.models import LlmShadowPublication, LlmStrategyRunRecord, PickRow, SignalRow, Weights
 from stock_expert.openrouter import scrub_secret
@@ -190,7 +191,7 @@ class LlmShadowRun:
     Only ``routine`` passes one to ``generate_picks``; ``picks``, ``daily``,
     and every dry-run path leave it out, so they never call the model.
     ``today`` and ``runner``/``transport`` are test seams; ``today`` defaults to
-    the machine-local ``date.today()``.
+    the current date in Istanbul (fixed UTC+3), whatever the host's timezone.
 
     ``outcome`` is ``not_attempted``, ``called`` (a fresh record was built),
     ``reused`` (a stored run for this snapshot, model, prompt version, and
@@ -952,7 +953,7 @@ def _prepare_llm_shadow(
         if not settings.openrouter_api_key:
             llm_shadow.skip(LLM_SKIP_MISSING_API_KEY)
             return None
-        today = llm_shadow.today or date.today()
+        today = llm_shadow.today or _now_istanbul().date()
         if target_trade_date <= today:
             # Forward-only: the call must happen before the target session
             # (no backfill, and no evening rerun that could see its outcome).

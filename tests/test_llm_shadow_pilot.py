@@ -15,7 +15,7 @@ import unittest
 import uuid
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import replace
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -222,7 +222,7 @@ class LlmShadowPilotTestCase(unittest.TestCase):
         settings: Settings,
         runner=None,
         transport=None,
-        today: date = SIGNAL_DATE,
+        today: date | None = SIGNAL_DATE,
     ) -> tuple[list, LlmShadowRun]:
         llm_shadow = LlmShadowRun(today=today, runner=runner, transport=transport)
         picks = generate_picks(settings, SIGNAL_DATE, llm_shadow=llm_shadow)
@@ -569,6 +569,61 @@ class LlmShadowPublicationTests(LlmShadowPilotTestCase):
         self.assertEqual(runner.calls, [])
         self.assertEqual(llm_shadow.skip_reason, "historical_signal_date")
         self._no_llm_rows(settings)
+
+    def _publish_at(self, settings: Settings, utc_now: datetime, host_today: date, runner) -> LlmShadowRun:
+        """Publish with the default ``today``: a fixed instant on a host whose local date is ``host_today``."""
+
+        class FixedClock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return utc_now.astimezone(tz)
+
+        class HostDate(date):
+            @classmethod
+            def today(cls):
+                return host_today
+
+        with (
+            patch("stock_expert.investing_csv.datetime", FixedClock),
+            patch("stock_expert.services.date", HostDate),
+        ):
+            _, llm_shadow = self._publish(settings, runner=runner, today=None)
+        return llm_shadow
+
+    def test_default_today_skips_once_the_target_day_starts_in_istanbul(self) -> None:
+        # Hosts west of Istanbul still show the signal date at these instants (#109).
+        for name, hour, minute in (("istanbul_midnight", 21, 0), ("istanbul_night", 22, 30)):
+            with self.subTest(name):
+                settings = self._settings(name)
+                self._seed(settings)
+                runner = FakeRunner("ok")
+
+                llm_shadow = self._publish_at(
+                    settings,
+                    datetime(2026, 11, 18, hour, minute, tzinfo=timezone.utc),
+                    host_today=SIGNAL_DATE,
+                    runner=runner,
+                )
+
+                self.assertEqual(runner.calls, [])
+                self.assertEqual(llm_shadow.skip_reason, "historical_signal_date")
+                self._no_llm_rows(settings)
+
+    def test_default_today_still_calls_just_before_istanbul_midnight(self) -> None:
+        # A host east of Istanbul already shows the target day at 23:59 Istanbul.
+        settings = self._settings("before_istanbul_midnight")
+        self._seed(settings)
+        runner = FakeRunner("ok")
+
+        llm_shadow = self._publish_at(
+            settings,
+            datetime(2026, 11, 18, 20, 59, tzinfo=timezone.utc),
+            host_today=TRADE_DATE,
+            runner=runner,
+        )
+
+        self.assertEqual(len(runner.calls), 1)
+        self.assertEqual(llm_shadow.outcome, "called")
 
     def test_target_day_rerun_only_copies_a_run_made_before_the_target_day(self) -> None:
         settings = self._settings("same_day_copy")
