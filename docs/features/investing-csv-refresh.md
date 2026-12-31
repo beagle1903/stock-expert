@@ -46,7 +46,7 @@ The persistent browser profile is local and ignored at `data/.investing-browser-
 
 ## Claude Code Skills
 
-### `/bist`: refresh, publish, then routine
+### `/bist`: refresh, publish, routine, then miss analysis
 
 `/bist` (project skill `.claude/skills/bist/SKILL.md`) refreshes the four
 tables in the Claude desktop app's built-in browser pane and publishes them
@@ -54,6 +54,34 @@ with `publish_extracted_tables` at `min_rows=500`. It runs `routine` only
 after that validated publish succeeds. It does not start the web app or open
 Data & Runs. A failed refresh or publication stops before `routine`. Do not
 use `refresh-investing-csvs` for this workflow.
+
+After a successful `routine` and its SQLite check, `/bist` always analyses what
+the reviewed basket missed, without asking (GitHub issue #118). A failed
+refresh, publication, or `routine` runs no analysis, and `/routine` has no such
+step. `.claude/skills/bist/miss_analysis.py <review_run_id>` opens the active
+database with SQLite `mode=ro` and prints its stored rows:
+
+- `reviewed_picks`, and `picks_without_result` for basket picks with no stored
+  return.
+- `missed.actionable` and `missed.non_actionable` from
+  `review_missed_mover_results`. For a bucketed review, score rank alone does
+  not decide the basket, so `qualified_buckets` lists the bucket gates that the miss's
+  stored signals pass (the active rule, `_select_bucketed_picks`): empty means it
+  passed none, otherwise the slots went to others. `inside_basket_size` marks a
+  rank within the basket size; `reserved_slot` marks the extra near-cutoff rows
+  that only reviews since 2026-11-14 have.
+- `recent`: up to 10 earlier reviews (non-session review dates skipped), how
+  often each of this review's miss patterns occurred in them, and repeated
+  tickers.
+- `thresholds`: the settings active now, not those of the review date.
+- `status`: `captured`, `no_missed_movers`, or `not_captured`. A null
+  `review_run_id` means no review was stored, so the skill reports that instead.
+
+The report explains the main misses and gives one or two improvements tied to
+those thresholds, or says that the evidence supports no change. Misses are
+chosen for high returns, so a suggestion must also hold for the whole group in the review's
+rolling diagnostics. The step changes nothing; an accepted improvement gets its
+own issue.
 
 Three things are specific to the built-in browser pane:
 
