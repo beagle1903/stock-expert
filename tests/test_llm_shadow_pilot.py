@@ -786,6 +786,90 @@ class LlmShadowPublicationTests(LlmShadowPilotTestCase):
         self.assertEqual(len(self._persisted_picks(settings)), len(picks))
 
 
+class SignalPublicationTests(LlmShadowPilotTestCase):
+    """Signals commit with the picks they rank, or not at all (GitHub issue #107)."""
+
+    def _seeded(self, name: str, pilot_applies: bool) -> Settings:
+        settings = self._settings(name)
+        self._seed(settings)
+        if not pilot_applies:
+            ensure_strategy_pilot(
+                settings,
+                date(2026, 11, 30),
+                Weights(date=date(2026, 11, 30), momentum_weight=0.6, volume_weight=0.4),
+            )
+        return settings
+
+    def _signals(self, settings: Settings) -> list[tuple]:
+        with connect(settings) as conn:
+            return [
+                tuple(row)
+                for row in conn.execute(
+                    "SELECT snapshot_id, ticker, date, momentum, volume_spike FROM signals ORDER BY snapshot_id, ticker"
+                )
+            ]
+
+    def _bucketed_baskets(self, settings: Settings) -> list:
+        return get_strategy_pilot_baskets(settings, snapshot_id=self._snapshot_id(settings))
+
+    def test_interrupted_model_call_stores_neither_signals_nor_picks(self) -> None:
+        for pilot_applies in (True, False):
+            with self.subTest(pilot_applies=pilot_applies):
+                settings = self._seeded("interrupted", pilot_applies)
+                locks: list[bool] = []
+
+                def interrupt(*args, **kwargs):
+                    # A second writer gets the lock at once: no write transaction is open here.
+                    conn = sqlite3.connect(settings.db_path, timeout=0)
+                    try:
+                        conn.execute("BEGIN IMMEDIATE")
+                        locks.append(True)
+                        conn.rollback()
+                    finally:
+                        conn.close()
+                    raise KeyboardInterrupt
+
+                with self.assertRaises(KeyboardInterrupt):
+                    self._publish(settings, runner=interrupt)
+
+                self.assertEqual(locks, [True])
+                self.assertEqual(self._signals(settings), [])
+                self.assertEqual(self._persisted_picks(settings), [])
+                self.assertEqual(self._bucketed_baskets(settings), [])
+
+    def test_failed_publication_rolls_back_signals_and_picks(self) -> None:
+        for pilot_applies in (True, False):
+            with self.subTest(pilot_applies=pilot_applies):
+                settings = self._seeded("failed", pilot_applies)
+
+                # Coverage is written after the signals and the picks.
+                with patch(
+                    "stock_expert.database._replace_signal_window_coverage_conn",
+                    side_effect=RuntimeError("coverage failure"),
+                ):
+                    with self.assertRaisesRegex(RuntimeError, "coverage failure"):
+                        generate_picks(settings, SIGNAL_DATE)
+
+                self.assertEqual(self._signals(settings), [])
+                self.assertEqual(self._persisted_picks(settings), [])
+                self.assertEqual(self._bucketed_baskets(settings), [])
+
+    def test_llm_publication_failure_still_stores_signals_and_picks(self) -> None:
+        for pilot_applies in (True, False):
+            with self.subTest(pilot_applies=pilot_applies):
+                settings = self._seeded("fallback", pilot_applies)
+                control = self._seeded("fallback_control", pilot_applies)
+
+                picks, llm_shadow = self._publish(settings, runner=FakeRunner("ok", duplicate=True))
+
+                self.assertEqual(picks, generate_picks(control, SIGNAL_DATE))
+                self.assertEqual(llm_shadow.skip_reason, "publication_failed")
+                self.assertEqual(len(self._signals(settings)), 8)
+                self.assertEqual(self._signals(settings), self._signals(control))
+                self.assertTrue(self._persisted_picks(settings))
+                self.assertEqual(self._persisted_picks(settings), self._persisted_picks(control))
+
+
 class LlmShadowReviewTests(LlmShadowPilotTestCase):
     def _sessions(self, settings: Settings, pilot_name: str) -> list[dict[str, object]]:
         with connect(settings) as conn:

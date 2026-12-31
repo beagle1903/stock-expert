@@ -47,7 +47,7 @@
 - Daily snapshot publication is one transaction covering the run, market rows, price rows, and optional captured provenance (`provenance_captured=1` plus up to 50 mapping-failure names). `create_snapshot_run` and other non-CSV paths leave provenance uncaptured.
 - Review runs, resulting weights, pick results, and candidate outcomes are persisted as one idempotent transaction
 - Captured missed movers join that review transaction; their ordered classification and attribution are immutable on rerun, while a review-level flag keeps legacy and captured-empty states distinct
-- Operational picks, both pilot baskets, and the basket's `signal_window_coverage` row share one signal-publication transaction
+- Signals, operational picks, both pilot baskets, and the basket's `signal_window_coverage` row share one signal-publication transaction
 - Pilot pick outcomes, paired session summaries, and active-state evaluation join the same review transaction when operational picks are reviewable; missing-price reviews persist an idempotent incomplete pilot session
 - `strategy_pilot_state` owns the fixed pilot weights and terminal decision; `strategy_pilot_picks` owns complete signal-time arm membership and realized outcomes; `strategy_pilot_sessions` owns equal-weight arm summaries
 - Review identity is database-enforced by unique signal/review dates; candidate evidence and reviewed pilot basket membership are immutable
