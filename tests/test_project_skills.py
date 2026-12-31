@@ -17,6 +17,9 @@ SKILL_SPECS = {
         "publish_capture.py",
         "python.exe -m stock_expert routine",
         "review_pick_results",
+        "miss_analysis.py",
+        "review_missed_mover_results",
+        "not_captured",
         "git status --short",
     ),
     "routine": (
@@ -124,10 +127,35 @@ class ClaudeCodeSkillTests(unittest.TestCase):
         _, body = read_skill("refresh-data")
         self.assertNotIn("python.exe -m stock_expert routine", body)
 
+    def test_bist_always_analyses_misses_between_verification_and_report(self) -> None:
+        _, body = read_skill("bist")
+        section = body[body.index("## Miss analysis"):]
+        command = "python.exe .claude\\skills\\bist\\miss_analysis.py <review_run_id>"
+        self.assertIn(command, section)
+        self.assertIn("Do not ask", section)
+        # A bucketed basket is not chosen by score rank, so the notes are not causes.
+        self.assertIn("`qualified_buckets`", section)
+        self.assertIn("rank labels, not causes", section)
+        self.assertIn("runs no miss analysis", " ".join(body.split()))
+        positions = [
+            body.index("python.exe -m stock_expert routine\n```"),
+            body.index("Verify the printed `snapshot_id`"),
+            body.index("## Miss analysis"),
+            body.index("## Report"),
+        ]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn("miss analysis", body[positions[-1]:].lower())
+
+    def test_routine_skill_stays_out_of_strategy_analysis(self) -> None:
+        _, body = read_skill("routine")
+        self.assertIn("Do not expand into strategy analysis unless requested.", body)
+        self.assertNotIn("miss_analysis.py", body)
+
     def test_skills_reference_only_files_that_exist(self) -> None:
         paths = (
             ".claude/skills/bist/SKILL.md",
             ".claude/skills/bist/publish_capture.py",
+            ".claude/skills/bist/miss_analysis.py",
             ".claude/skills/console/SKILL.md",
             "frontend/scripts/dev.mjs",
             "memory.md",

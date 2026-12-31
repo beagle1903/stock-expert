@@ -17,7 +17,7 @@
 - `scripts/validate_docs_update.py`: docs-update validator run by the Claude Code Stop hook; see `docs/context/docs-stop-hook.md`
 - `Dockerfile`, `compose.yaml`, `scripts/docker.ps1`, `scripts/docker_entrypoint.py`: containers for the CLI, API, and console on the repo `data/` folder; `scripts/check_docker.py` is their CI smoke check. See `docs/features/docker.md`
 - `.claude/settings.json`: registers the project `Stop` hook that runs the validator
-- `.claude/skills/bist/`: Claude Code `/bist` skill for the desktop app's built-in browser pane; `publish_capture.py` validates and publishes a saved capture, then the skill runs `routine`
+- `.claude/skills/bist/`: Claude Code `/bist` skill for the desktop app's built-in browser pane; `publish_capture.py` validates and publishes a saved capture, then the skill runs `routine` and analyses the review's misses from `miss_analysis.py`, a read-only JSON report of stored rows (#118)
 - `.claude/skills/routine/`, `.claude/skills/console/`, `.claude/skills/refresh-data/`: Claude Code operator skills for the persisted routine, the web app launch with its watchdog, and the validated CSV refresh with Data & Runs handoff
 - `.claude/agents/se-*.md`: Claude Code project subagents (`se-explore`, `se-implement`, `se-strategy-review`, `se-ui-review`)
 - `.github/workflows/ci.yml`: pull-request and `main` checks for the Python suite under a `coverage.py` line-coverage gate on the `stock_expert` package (`fail_under = 90` in `pyproject.toml`, #52) plus frontend tests and production build

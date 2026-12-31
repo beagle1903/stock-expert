@@ -57,7 +57,7 @@ See `AGENTS.md`, the single source of agent instructions.
 
 ## Workflow Facts
 
-- After each real `routine`, offer a DB-backed miss analysis and one or two concrete improvements based on the persisted review, recent misses, and active thresholds.
+- Every successful `/bist` ends with a required, read-only miss analysis from stored rows, without asking (#118); `/routine` adds none unless requested. `docs/features/investing-csv-refresh.md`
 - "Midday routine" no longer exists; use `review --dry-run` for a non-mutating review check.
 - Investing.com access challenges are completed manually in the browser; the workflow never bypasses them.
 
@@ -68,6 +68,7 @@ See `AGENTS.md`, the single source of agent instructions.
 - `snapshot_runs.imported_at` is UTC; local time is UTC+3.
 - `CliRoutineTests` uses the relative `data/test.db`: any new `routine` output that reads SQLite must be patched in its `setUp` (as `init_db`, `check_review_evidence`, `published_signal_window`, `llm_shadow_pilot_output`, `routine_session_coverage_warnings`, and `universe_guardrail_output` are) or the test creates that file in the repo.
 - Never infer basket size from the `candidate_outcomes` selection flags: bucketed picks below rank 50 have no row there, so a full 5-pick basket can look capped. Use `picks` for the signal snapshot (#93). `docs/features/review.md`
+- A stored miss's `reason` and `selection_note` are score-rank labels; a bucketed basket is filled by bucket gates, so explain a miss with `qualified_buckets` from `miss_analysis.py` (#118). `docs/features/investing-csv-refresh.md`
 - After changing a scoring rule, add the previous rules to `_known_scoring_rules` in `services.py`, or older capped sessions stop being rebuilt in `cap_comparison` (#93).
 - No machine-specific interpreter or user-folder paths in tracked files; the launcher uses `STOCK_EXPERT_PYTHON`, else `python` on `PATH`. `tests/test_portable_paths.py` (#48)
 - Use workspace-local temp dirs (`.test_tmp/`, ignored) for tests; OS temp dirs are less reliable here.
