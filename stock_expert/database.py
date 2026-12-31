@@ -1116,19 +1116,19 @@ def _upsert_prices_conn(conn: sqlite3.Connection, rows: Iterable[tuple]) -> None
     )
 
 
-def upsert_signals(settings: Settings, rows: Iterable[SignalRow], snapshot_id: int) -> None:
-    with connect(settings) as conn:
-        conn.executemany(
-            """
-            INSERT INTO signals (snapshot_id, ticker, date, kap_score, momentum, volume_spike)
-            VALUES (?, ?, ?, ?, ?, ?)
-            ON CONFLICT (snapshot_id, ticker) DO UPDATE SET
-                kap_score = excluded.kap_score,
-                momentum = excluded.momentum,
-                volume_spike = excluded.volume_spike
-            """,
-            [(snapshot_id, row.ticker, row.date.isoformat(), 0.0, row.momentum, row.volume_spike) for row in rows],
-        )
+def _upsert_signals_conn(conn: sqlite3.Connection, rows: Iterable[SignalRow], snapshot_id: int) -> None:
+    """Write a snapshot's signals in the caller's publication transaction (#107)."""
+    conn.executemany(
+        """
+        INSERT INTO signals (snapshot_id, ticker, date, kap_score, momentum, volume_spike)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT (snapshot_id, ticker) DO UPDATE SET
+            kap_score = excluded.kap_score,
+            momentum = excluded.momentum,
+            volume_spike = excluded.volume_spike
+        """,
+        [(snapshot_id, row.ticker, row.date.isoformat(), 0.0, row.momentum, row.volume_spike) for row in rows],
+    )
 
 
 def replace_picks_for_date(
@@ -1139,12 +1139,14 @@ def replace_picks_for_date(
     signal_window: SignalWindowCoverage | None = None,
     llm_shadow: LlmShadowPublication | None = None,
     target_trade_date: date | None = None,
+    signals: Iterable[SignalRow] = (),
 ) -> None:
     _check_signal_window_date(signal_window, target_date)
     if llm_shadow is not None and target_trade_date is None:
         raise ValueError("an llm shadow publication needs the target trade date")
     snapshot_id = snapshot_id or get_latest_snapshot_id(settings, target_date) or create_snapshot_run(settings, target_date, LEGACY_SOURCE, "unknown")
     with connect(settings) as conn:
+        _upsert_signals_conn(conn, signals, snapshot_id)
         _replace_picks_for_snapshot_conn(conn, rows, snapshot_id)
         _publish_signal_window_coverage_conn(conn, snapshot_id, signal_window)
         if llm_shadow is None:
@@ -1294,6 +1296,7 @@ def replace_picks_and_strategy_pilot_baskets(
     basket_rows: Iterable[dict[str, object]],
     signal_window: SignalWindowCoverage | None = None,
     llm_shadow: LlmShadowPublication | None = None,
+    signals: Iterable[SignalRow] = (),
 ) -> None:
     _check_signal_window_date(signal_window, signal_date)
     pick_rows = list(rows)
@@ -1306,6 +1309,7 @@ def replace_picks_and_strategy_pilot_baskets(
             target_trade_date=target_trade_date,
             basket_rows=pilot_rows,
         )
+        _upsert_signals_conn(conn, signals, snapshot_id)
         _replace_picks_for_snapshot_conn(conn, pick_rows, snapshot_id)
         _publish_signal_window_coverage_conn(conn, snapshot_id, signal_window)
         if llm_shadow is None:

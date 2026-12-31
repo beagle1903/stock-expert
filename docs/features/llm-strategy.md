@@ -209,8 +209,10 @@ a dry run.
    `LLM_SHORTLIST_SIZE = 30` ranked `PickRow`s (the same in-memory list the
    basket came from) and `basket_size = len(operational basket)`. Any
    exception becomes `runner_exception`; quant publication always proceeds.
-3. One transaction: operational picks, bucketed pilot baskets, signal-window
-   coverage (all unchanged), then the `llm_strategy_runs` insert (insert-once),
+   A process stopped during the call has stored neither signals nor picks for
+   this publication (#107).
+3. One transaction: signals, operational picks, bucketed pilot baskets,
+   signal-window coverage, then the `llm_strategy_runs` insert (insert-once),
    the LLM pilot state row, and the LLM pilot baskets
    (`_replace_strategy_pilot_baskets_conn(..., pilot_name=...)`). This covers
    both `replace_picks_and_strategy_pilot_baskets` and the

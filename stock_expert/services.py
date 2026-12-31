@@ -64,7 +64,6 @@ from stock_expert.database import (
     persist_strategy_pilot_review,
     replace_picks_and_strategy_pilot_baskets,
     replace_picks_for_date,
-    upsert_signals,
 )
 from stock_expert.factor_evidence import top_three_evidence_gate
 from stock_expert.instrument_history import own_price_history, tickers_with_another_company
@@ -775,8 +774,6 @@ def generate_picks(
         return []
     if snapshot_id is None:
         return []
-    if not dry_run:
-        upsert_signals(settings, signals, snapshot_id=snapshot_id)
     prices = get_prices_for_date(settings, as_of)
     final_pick_count = pick_count or adaptive_default_pick_count(
         settings,
@@ -804,7 +801,8 @@ def generate_picks(
         coverage = signal_window_coverage(settings, as_of)
         target_trade_date = next_trading_session(as_of)
         # The model is called here, after ranking and before (outside) the
-        # publication transaction; its record is inserted inside it.
+        # publication transaction; its record is inserted inside it. Signals
+        # are written there too: a stop during the call stores no signals or picks (#107).
         llm_publication = (
             _prepare_llm_shadow(
                 settings,
@@ -842,6 +840,7 @@ def generate_picks(
                     ],
                     signal_window=coverage,
                     llm_shadow=shadow,
+                    signals=signals,
                 )
             else:
                 replace_picks_for_date(
@@ -852,6 +851,7 @@ def generate_picks(
                     signal_window=coverage,
                     llm_shadow=shadow,
                     target_trade_date=target_trade_date,
+                    signals=signals,
                 )
 
         if llm_publication is None:

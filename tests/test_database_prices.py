@@ -28,7 +28,6 @@ from stock_expert.database import (
     persist_yahoo_prices,
     replace_picks_for_date,
     upsert_prices,
-    upsert_signals,
 )
 from stock_expert.models import PickRow, SignalRow, Weights
 
@@ -168,11 +167,6 @@ class PricePersistenceTests(unittest.TestCase):
                 (target_snapshot, "AAA", review_date, 11.0, 12.0, 200.0),
             ],
         )
-        upsert_signals(
-            self.settings,
-            [SignalRow(ticker="AAA", date=signal_date, momentum=0.8, volume_spike=0.7)],
-            snapshot_id=signal_snapshot,
-        )
         replace_picks_for_date(
             self.settings,
             [
@@ -187,7 +181,13 @@ class PricePersistenceTests(unittest.TestCase):
             ],
             signal_date,
             snapshot_id=signal_snapshot,
+            signals=[SignalRow(ticker="AAA", date=signal_date, momentum=0.8, volume_spike=0.7)],
         )
+        with connect(self.settings) as conn:
+            stored_signals = [
+                tuple(row)
+                for row in conn.execute("SELECT snapshot_id, ticker, date, momentum, volume_spike FROM signals")
+            ]
         weights = Weights(date=review_date, momentum_weight=0.65, volume_weight=0.35)
         insert_weights(self.settings, weights)
 
@@ -202,6 +202,7 @@ class PricePersistenceTests(unittest.TestCase):
             weights=weights,
         )
 
+        self.assertEqual(stored_signals, [(signal_snapshot, "AAA", "2026-04-20", 0.8, 0.7)])
         self.assertEqual(results[0]["ticker"], "AAA")
         self.assertEqual(get_persisted_pick_count(self.settings, signal_date), 1)
         self.assertEqual(

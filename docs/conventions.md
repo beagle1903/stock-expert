@@ -57,7 +57,7 @@ Environment: `STOCK_EXPERT_DB_PATH` (also settable in `.env`) overrides the DB; 
 - `database.py` owns the schema. Key invariants:
   - Snapshot publication (run, market rows, prices, provenance) is one transaction.
   - `routine` persists the prior-session review **before** current picks. Review, weights, pick results, candidate outcomes, missed movers, and pilot outcomes commit as one idempotent transaction; review identity is unique on signal/review dates, and reviewed evidence is immutable on rerun.
-  - Operational picks and both pilot baskets share one signal-publication transaction.
+  - Signals, operational picks, and both pilot baskets share one signal-publication transaction.
   - `--dry-run` must not write picks, signals, weights, or review rows.
 - Default DB is `data/stock_expert.db` on `main`; non-`main` branches get branch-specific DBs unless `STOCK_EXPERT_DB_PATH` is set.
 - `web_api.py` is a loopback-only adapter. Read endpoints (`/api/picks/latest`, `/api/reviews/*`, `/api/strategy-evidence`, `/api/strategy-playback/{id}`, `/api/snapshots/*`, `/api/coverage`) never invoke ranking. The only mutating surface is Data & Runs, which shells out to `python -m stock_expert routine`.
