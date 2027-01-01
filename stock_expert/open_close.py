@@ -1,4 +1,4 @@
-"""Secondary open-to-close return from optional Yahoo OHLCV bars (GitHub issue #50).
+"""Secondary open-to-close return from optional opening-price bars (GitHub issue #50).
 
 The strategy buys at the open and sells at the close, but ``fiyat.csv`` has no
 opening price: the stored ``open_price`` is the previous close, so every primary
@@ -8,7 +8,7 @@ figure stored in ``open_close_returns`` next to the primary one. It never feeds 
 any primary review figure.
 
 Gap contribution = primary return - open-to-close return. The two figures use
-different sources (Investing.com close vs Yahoo open/close), so the difference is
+different sources (Investing.com close vs the bar's open/close), so the difference is
 labeled as an approximation of the overnight gap, not an exact decomposition.
 """
 
@@ -16,8 +16,7 @@ from __future__ import annotations
 
 from typing import Any, Iterable, NamedTuple
 
-OPEN_CLOSE_SOURCE = "yahoo_ohlcv"
-OPEN_CLOSE_BASIS = "yahoo_open_to_close"
+OPEN_CLOSE_BASIS = "open_to_close"
 
 # Tolerances for checking a bar against the stored review price (#121), measured on
 # the live database: on sessions whose stored closes were final, 99.3% matched the
@@ -103,7 +102,7 @@ def pick_open_close(primary_return: float | None, row: Any) -> dict[str, Any]:
     return {
         "status": "captured",
         "basis": OPEN_CLOSE_BASIS,
-        "source": str(_value(row, "otc_source_label") or OPEN_CLOSE_SOURCE),
+        "source": str(_value(row, "otc_source_label")),
         "sourceSnapshotId": int(_value(row, "otc_source_snapshot_id")),
         "openPrice": float(_value(row, "otc_open_price")),
         "closePrice": float(_value(row, "otc_close_price")),
@@ -117,7 +116,7 @@ def open_close_summary(picks: Iterable[tuple[float, dict[str, Any]]]) -> dict[st
 
     Averages cover captured picks only, and the primary average is taken over the
     same captured picks so the gap compares like with like. ``partial`` when only
-    some primary-priced picks have a Yahoo bar; ``not_captured`` when none do.
+    some primary-priced picks have a captured bar; ``not_captured`` when none do.
     """
     items = list(picks)
     captured = [(primary, otc) for primary, otc in items if otc["status"] == "captured"]
@@ -132,7 +131,8 @@ def open_close_summary(picks: Iterable[tuple[float, dict[str, Any]]]) -> dict[st
     return {
         "status": status,
         "basis": OPEN_CLOSE_BASIS,
-        "source": OPEN_CLOSE_SOURCE,
+        # Labels joined with "+" when picks were captured from different sources.
+        "source": "+".join(sorted({str(otc["source"]) for _, otc in captured})) or None,
         "capturedCount": len(captured),
         "pickCount": len(items),
         "averageReturn": average,

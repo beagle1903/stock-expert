@@ -58,7 +58,7 @@ export function StrategyPlaybackPanel({ playback, loading }: {
       ) : (
         <div className="table-scroll">
           <table className="evidence-table playback-table">
-            <thead><tr><th>Pick</th><th>Candidate</th><th>Bucket</th><th>Score</th><th>Outcome</th><th><abbr title="Open to close (Yahoo)" aria-label="Open to close (Yahoo)">Yahoo O→C</abbr></th><th>Gap</th></tr></thead>
+            <thead><tr><th>Pick</th><th>Candidate</th><th>Bucket</th><th>Score</th><th>Outcome</th><th><abbr title="Open to close" aria-label="Open to close">O→C</abbr></th><th>Gap</th></tr></thead>
             <tbody>
               {playback.basket.picks.map((pick) => {
                 const secondary = pickOpenCloseDisplay(pick.openToClose);
@@ -69,7 +69,7 @@ export function StrategyPlaybackPanel({ playback, loading }: {
                   <td>{pick.selectionBucket ? label(pick.selectionBucket) : "—"}</td>
                   <td>{fixed(pick.score)}</td>
                   <td className={valueTone(pick.outcome.returnPct)}>{percent(pick.outcome.returnPct)} <small>{pick.outcome.won ? "win" : "loss"}</small></td>
-                  <td className={secondary.tone}>{secondary.text}</td>
+                  <td className={secondary.tone}>{secondary.text}{secondary.sourceText && <small className="neutral"> {secondary.sourceText}</small>}</td>
                   <td className="neutral">{secondary.gapText}</td>
                 </tr>
                 );

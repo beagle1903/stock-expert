@@ -66,6 +66,7 @@ class CliRoutineTests(unittest.TestCase):
             ("refresh-investing-csvs",): False,
             ("download-ohlcv", "--tickers", "ADEL"): False,
             ("download-ohlcv", "--tickers", "ADEL", "--import-db"): True,
+            ("import-datastore-prices", "--input", "x.csv", "--dry-run"): True,
         }
         for argv, expected in cases.items():
             with self.subTest(argv=argv):

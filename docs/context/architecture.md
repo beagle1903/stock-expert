@@ -14,6 +14,7 @@
 - `stock_expert/config.py`: paths and thresholds
 - `stock_expert/web_api.py`: loopback-only routine preview/execution adapter around the existing CLI
 - `stock_expert/yahoo.py`: optional Yahoo OHLCV downloader; CSV export under `data/` except live CSVs; SQLite import publishes `yahoo_ohlcv` snapshots
+- `stock_expert/datastore.py`: reads hand-downloaded Borsa İstanbul DataStore files and captures open-to-close evidence (`import-datastore-prices`); never goes online
 - `scripts/validate_docs_update.py`: docs-update validator run by the Claude Code Stop hook; see `docs/context/docs-stop-hook.md`
 - `Dockerfile`, `compose.yaml`, `scripts/docker.ps1`, `scripts/docker_entrypoint.py`: containers for the CLI, API, and console on the repo `data/` folder; `scripts/check_docker.py` is their CI smoke check. See `docs/features/docker.md`
 - `.claude/settings.json`: registers the project `Stop` hook that runs the validator
@@ -43,7 +44,7 @@
 
 - SQLite tables: `snapshot_runs`, `snapshot_mapping_failures`, `stocks`, `signals`, `picks`, `weights`, `market_snapshots`, `review_runs`, `review_pick_results`, `review_missed_mover_results`, `candidate_outcomes` (owned by a review via NOT NULL `review_run_id`; `candidate_outcomes_orphans` exists only on upgraded DBs that had unowned rows, issue #51), `deep_candidate_outcomes` (outcomes below rank 50, insert-once per review and read only by the dry-run comparisons, issue #98), `strategy_pilot_state`, `strategy_pilot_picks`, `strategy_pilot_sessions`, `signal_window_coverage`, `review_universe_benchmarks` (insert-once per review, issue #42)
 - `snapshot_runs` stores each live CSV import; market rows, signals, and picks reference a snapshot id
-- Date-based operational reads allow-list `daily_csv` and `legacy` snapshot runs (`_OPERATIONAL_SNAPSHOT_SQL`), so Yahoo backfill (`yahoo_ohlcv`), ad-hoc repair runs (`yahoo_history_browser`), and any future label cannot enter ranking or review price windows
+- Date-based operational reads allow-list `daily_csv` and `legacy` snapshot runs (`OPERATIONAL_SNAPSHOT_SQL`), so Yahoo backfill (`yahoo_ohlcv`), ad-hoc repair runs (`yahoo_history_browser`), and any future label cannot enter ranking or review price windows
 - Daily snapshot publication is one transaction covering the run, market rows, price rows, and optional captured provenance (`provenance_captured=1` plus up to 50 mapping-failure names). `create_snapshot_run` and other non-CSV paths leave provenance uncaptured.
 - Review runs, resulting weights, pick results, and candidate outcomes are persisted as one idempotent transaction
 - Captured missed movers join that review transaction; their ordered classification and attribution are immutable on rerun, while a review-level flag keeps legacy and captured-empty states distinct

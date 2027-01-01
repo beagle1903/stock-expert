@@ -1,7 +1,7 @@
 # Feature: Download OHLCV
 
 - Yahoo is an optional secondary path. It is not part of `routine`.
-- **Status (2027-01-01, GitHub issue #121): Yahoo refuses this path, and no replacement source is chosen yet.** See "Opening-price source" below.
+- **Status (2027-01-01, GitHub issue #121): Yahoo refuses this path. Opening prices now come from Borsa İstanbul DataStore files**, imported with `import-datastore-prices`. See "Opening-price source" below.
 - CLI tickers are alphanumeric BIST codes (optional `.IS`); invalid codes are reported and skipped.
 - Fetch windows honor `--days` or Excel `--start-date`/`--end-date` with a five-day start buffer and inclusive end.
 - Retries cover HTTP 429 (`Retry-After` or backoff), transient network errors, and malformed JSON. Empty, error, or zero-bar chart payloads fail that ticker without retry.
@@ -9,7 +9,7 @@
 - CSV export stays under `data/` and cannot overwrite `fiyat.csv`, `performans.csv`, `teknik.csv`, or `temel.csv`.
 - A download that produces zero rows, or any ticker failure while a Yahoo CSV already exists, leaves that file in place and does not write SQLite. `rows_written` is the count actually published, so a preserved file reports `0`.
 - `--import-db` / Excel DB import publishes source-owned `yahoo_ohlcv` snapshot runs. Those rows do not mutate daily-CSV snapshots.
-- Operational reads use an allow-list: only `daily_csv` and `legacy` snapshot runs feed ranking, selection, review pricing, and price-history (signal) windows. Every other label (`yahoo_ohlcv`, `yahoo_history_browser`, any future repair label) is non-operational by default, even on a date with no daily-CSV run. The shared filter is `_OPERATIONAL_SNAPSHOT_SQL` in `stock_expert/database.py`. Snapshot history in the Evidence Console still lists those runs.
+- Operational reads use an allow-list: only `daily_csv` and `legacy` snapshot runs feed ranking, selection, review pricing, and price-history (signal) windows. Every other label (`yahoo_ohlcv`, `yahoo_history_browser`, any future repair label) is non-operational by default, even on a date with no daily-CSV run. The shared filter is `OPERATIONAL_SNAPSHOT_SQL` in `stock_expert/database.py`. Snapshot history in the Evidence Console still lists those runs.
 - Known Yahoo-priced evidence (recorded before the allow-list, stays as recorded): review 89 (signal 2026-08-12, review 2026-08-13). 2026-08-13 had no daily-CSV run, only snapshot 122 (`yahoo_history_browser`, 8 tickers from `.test_tmp/aug13-yahoo-repair-bars.json`), and the old `yahoo_ohlcv` deny-list let it price the five picks and candidate outcomes. Baskets ranked in the ~10 sessions after 2026-08-13 (for example review 90's 2026-08-14 signals) also counted those 8 bars in their price-history windows. Today 2026-08-13 has no operational snapshot: a persisted `review --date 2026-08-13` passes the guard on the exact key, writes nothing new, and reports 0 of 5 picks priced (`missing_price_outcomes`, `review_run_id: null`); `review --date 2026-08-14` finds no signal snapshot or picks and persists no review row.
 - Partial ticker failures still export/import only successful rows; live CSVs are never touched.
 - Secondary open-to-close evidence (GitHub issue #50): after storing Yahoo bars, `persist_yahoo_prices` inserts any missing `open_close_returns` rows for picks and bucketed-default pilot arms already reviewed on those bar dates. It uses only `yahoo_ohlcv` bars dated the review date from runs imported after that day's close. `download-ohlcv` and `import-ohlcv-excel` stamp their runs' `imported_at` with the download start, so a download that starts during the session is ignored for this even if it finishes after the close, never replaces a captured row, and never touches a primary review figure. Details in `docs/features/review.md`.
@@ -36,4 +36,23 @@ Needed: daily opens for 310 tickers on 129 review dates, 2026-04-15 to 2026-12-3
 
 Ruled out: [EODHD](https://eodhd.com/list-of-stock-markets) and [EODData](https://www.eoddata.com/) do not list Borsa İstanbul; marketstack's [ticker list](https://marketstack.com/download/supported_tickers_2.csv) has no Borsa İstanbul tickers; [İş Yatırım](https://www.isyatirim.com.tr/tr-tr/analiz/hisse/Sayfalar/Tarihsel-Fiyat-Bilgileri.aspx) shows no opening price and bars copying. Not checked: Financial Modeling Prep (its pages returned 403) and bist-api.com (timed out).
 
-Recommended: DataStore. The operator downloads the monthly files by hand, and a new local import reads them through the same price check. That import is not built; it also needs a schema migration, because `open_close_returns` only accepts the `yahoo_ohlcv` label. The files and prices from them must stay out of this public repository and its wiki.
+Chosen by the user on 2027-01-01: DataStore.
+
+### Importing DataStore files
+
+The operator signs in to DataStore, accepts its undertaking and downloads the monthly `PP_GUNSONUFIYATHACIM.M.<YYYYMM>.csv` files by hand. Nothing in this repository contacts DataStore, because its undertaking bars automated access. Keep the files in a folder outside the repository. `.gitignore` also blocks their names, but never put prices from them in issues, pull requests, the wiki or test fixtures.
+
+```powershell
+python -m stock_expert import-datastore-prices --input D:\bist-datastore --dry-run
+python -m stock_expert import-datastore-prices --input D:\bist-datastore
+```
+
+- `--input` takes files, or folders holding files with that name. `--dry-run` prints the same report and writes no evidence; like every database command it first brings the schema up to date. Always dry-run first, because captured rows are permanent.
+- The reader follows the published layout: two header rows (Turkish, then English), UTF-8, semicolons, ISO dates, decimal points. It finds columns by their Turkish names and stops, naming the file and line, at anything it cannot read, such as a row with too many or too few values. It has not met a real file yet.
+- It uses `ACILIS FIYATI`, the first price of the day, and `KAPANIS FIYATI`, and only equity series (`<ticker>.E`) that traded.
+- A bar is captured only for a reviewed (review date, ticker) pair with no row yet, and only when its close is within 0.5% of the stored review close. The daily-return route above is not used: these prices are taken as traded, so an adjusted file would show up as disagreements.
+- The report counts `reviewed` pairs on the files' dates, `already_captured` and `captured`, and lists `disagreements` and `missing` (no bar for that ticker and date). Pairs on dates with no bar in the files are not counted, so compare `reviewed` with the number of pairs you expect; a file that was cut short shows up only there.
+- No stored figure can check the open itself; only the close is compared.
+- The Snapshots view lists these runs under their own label.
+- Only captured bars are stored, one non-operational `bist_datastore` snapshot run per review date with the file name as its source. The import is one transaction, and a rerun adds nothing.
+- DataStore publishes a month at a time, so new reviews stay `not_captured` until that month's file is imported.

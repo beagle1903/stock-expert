@@ -5,6 +5,7 @@ type Tone = "positive" | "negative" | "neutral";
 export function pickOpenCloseDisplay(item: PickOpenClose | null | undefined): {
   captured: boolean;
   text: string;
+  sourceText: string | null;
   tone: Tone;
   gapText: string;
 };

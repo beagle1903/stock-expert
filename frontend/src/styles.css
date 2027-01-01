@@ -420,7 +420,7 @@ button:focus-visible {
 .threshold strong { color: #d7deea; }
 .review-panel h3 { margin: 0; padding: 11px 6px; }
 
-/* Issue #50: secondary Yahoo open-to-close figure, shown next to the primary return. */
+/* Issue #50: secondary open-to-close figure, shown next to the primary return. */
 .open-close-note {
   margin: 0;
   padding: 10px 6px;
@@ -615,6 +615,8 @@ button:focus-visible {
 .playback-table { min-width: 660px; }
 .playback-table th:nth-child(n + 4), .playback-table td:nth-child(n + 4) { text-align: right; }
 .playback-table td:first-child { display: grid; gap: 4px; }
+/* The open-to-close source label stays neutral beside a signed value (#121). */
+.outcome-table td small { color: var(--muted); }
 .playback-table td small { display: block; color: var(--muted); white-space: nowrap; }
 .playback-arm-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .playback-arm-grid > div { display: grid; grid-template-columns: 1fr auto; gap: 5px 10px; padding: 12px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface-alt); }

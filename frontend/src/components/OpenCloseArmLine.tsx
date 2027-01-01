@@ -1,7 +1,7 @@
 import { openCloseArmParts } from "../data/openCloseViewModel.mjs";
 import type { OpenCloseSummary } from "../domain/openClose";
 
-/** Issue #50: a pilot arm's Yahoo open-to-close line. Only the value takes a sign
+/** Issue #50: a pilot arm's open-to-close line. Only the value takes a sign
  * colour; the gap is an attribution term and stays neutral. */
 export function OpenCloseArmLine({ summary }: { summary: OpenCloseSummary | null | undefined }) {
   const parts = openCloseArmParts(summary);

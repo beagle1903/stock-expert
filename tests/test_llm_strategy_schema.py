@@ -352,7 +352,7 @@ class LlmStrategySchemaTests(unittest.TestCase):
         with closing(self._connect()) as conn:
             conn.execute("DROP TRIGGER llm_strategy_runs_no_delete")
             conn.commit()
-            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 4)
+            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 5)
 
         init_db(self.settings)
 
@@ -360,7 +360,7 @@ class LlmStrategySchemaTests(unittest.TestCase):
             with self.assertRaisesRegex(sqlite3.IntegrityError, "immutable"):
                 conn.execute("DELETE FROM llm_strategy_runs")
             conn.commit()
-            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 4)
+            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 5)
         self.assertIsNotNone(before)
         self.assertEqual(get_llm_strategy_run(self.settings, snapshot_id, "test-model", "v1"), before)
 
