@@ -26,6 +26,7 @@ from stock_expert.database import (
 from stock_expert.investing_csv import InvestingCsvError
 from stock_expert.models import PickRow, Weights
 from stock_expert.services import ReviewEvidenceConflict
+from stock_expert.yahoo import YahooRefusedError
 
 
 class CliRoutineTests(unittest.TestCase):
@@ -106,6 +107,22 @@ class CliRoutineTests(unittest.TestCase):
 
                 command.assert_called_once_with(*expected["args"], **expected["kwargs"])
                 self.assertIn("output", stdout.getvalue())
+
+    def test_a_refused_yahoo_source_exits_non_zero_with_the_message_on_stderr(self) -> None:
+        excel = ["import-ohlcv-excel", "--start-date", "2026-04-01", "--end-date", "2026-04-21"]
+        for target, argv in (
+            ("download_ohlcv_command", ["download-ohlcv", "--tickers", "ADEL"]),
+            ("import_ohlcv_excel_command", excel),
+        ):
+            with (
+                self.subTest(command=argv[0]),
+                patch("stock_expert.cli.get_settings", return_value=self.settings),
+                patch(f"stock_expert.cli.{target}", side_effect=YahooRefusedError("Yahoo refused")),
+                patch("sys.argv", ["stocks", *argv]),
+                redirect_stderr(io.StringIO()) as stderr,
+            ):
+                self.assertEqual(cli.main(), 1)
+                self.assertIn(f"{argv[0]}: Yahoo refused", stderr.getvalue())
 
     def test_download_and_excel_import_commands_route_all_options(self) -> None:
         with (

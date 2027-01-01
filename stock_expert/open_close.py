@@ -3,8 +3,8 @@
 The strategy buys at the open and sells at the close, but ``fiyat.csv`` has no
 opening price: the stored ``open_price`` is the previous close, so every primary
 review return runs previous close to close and carries the overnight gap. This
-module only *presents* the secondary figure stored in ``open_close_returns``
-next to the primary one. It never feeds ranking, selection, pilot decisions, or
+module checks a bar before it is captured (#121) and *presents* the secondary
+figure stored in ``open_close_returns`` next to the primary one. It never feeds ranking, selection, pilot decisions, or
 any primary review figure.
 
 Gap contribution = primary return - open-to-close return. The two figures use
@@ -14,10 +14,54 @@ labeled as an approximation of the overnight gap, not an exact decomposition.
 
 from __future__ import annotations
 
-from typing import Any, Iterable
+from typing import Any, Iterable, NamedTuple
 
 OPEN_CLOSE_SOURCE = "yahoo_ohlcv"
 OPEN_CLOSE_BASIS = "yahoo_open_to_close"
+
+# Tolerances for checking a bar against the stored review price (#121), measured on
+# the live database: on sessions whose stored closes were final, 99.3% matched the
+# next session's previous close within 0.05% and 99.6% within 0.5%, so 0.5% leaves
+# room for rounding and no more. The return check has no price level to lean on, so
+# it is tighter: 0.25% still covers a one-kurus rounding of a split-adjusted price.
+CLOSE_MATCH_TOLERANCE = 0.005
+RETURN_MATCH_TOLERANCE = 0.0025
+
+
+class BarCheck(NamedTuple):
+    status: str  # close_match, return_match, disagrees, no_stored_price
+    price_ratio: float | None  # bar close / stored close
+
+    @property
+    def agrees(self) -> bool:
+        return self.status in {"close_match", "return_match"}
+
+
+def check_open_close_bar(
+    stored_previous_close: float | None,
+    stored_close: float | None,
+    bar_close: float,
+    bar_previous_close: float | None,
+) -> BarCheck:
+    """Does a bar describe the same session as the stored review price?
+
+    Either its close matches the stored close, or, when a later split or dividend
+    has rescaled the source's history, its daily return matches: one factor applies
+    to both closes, and it also cancels out of the open-to-close return. Splits and
+    dividends lower old prices, so a bar above the stored close never passes on its
+    return alone (an unchanged price on a flat day would); the rare reverse split is
+    refused too. Only the close can be checked; no stored figure says what the open was.
+    """
+    if not stored_previous_close or not stored_close:
+        return BarCheck("no_stored_price", None)
+    ratio = bar_close / stored_close
+    if abs(ratio - 1.0) <= CLOSE_MATCH_TOLERANCE:
+        return BarCheck("close_match", ratio)
+    if bar_previous_close and ratio < 1.0:
+        growth_ratio = (bar_close / bar_previous_close) / (stored_close / stored_previous_close)
+        if abs(growth_ratio - 1.0) <= RETURN_MATCH_TOLERANCE:
+            return BarCheck("return_match", ratio)
+    return BarCheck("disagrees", ratio)
 
 
 def open_close_return(open_price: float, close_price: float) -> float:

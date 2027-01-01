@@ -14,15 +14,25 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 from stock_expert.config import Settings
-from stock_expert.database import persist_yahoo_prices
+from stock_expert.database import open_close_capture_status, persist_yahoo_prices
 
 
 NS = {"x": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
 LIVE_CSV_NAMES = frozenset({"fiyat.csv", "performans.csv", "teknik.csv", "temel.csv"})
 
 
+# Answers about the client or connection, not about the ticker that was asked for (#121).
+REFUSAL_HTTP_CODES = frozenset({401, 403, 429})
+# A longer Retry-After is treated as a refusal instead of being slept through.
+MAX_RETRY_AFTER_SECONDS = 60.0
+
+
 class YahooChartError(ValueError):
     pass
+
+
+class YahooRefusedError(RuntimeError):
+    """Yahoo is refusing this client's requests, so asking for more tickers is pointless."""
 
 
 def _cell_text(cell: ET.Element) -> str:
@@ -133,6 +143,28 @@ def fetch_yahoo_ohlcv(
     return _parse_yahoo_chart(payload)
 
 
+def _retry_after_seconds(exc: HTTPError) -> float | None:
+    """Retry-After in seconds; None when absent or given as an HTTP date."""
+    value = exc.headers.get("Retry-After") if exc.headers else None
+    try:
+        return max(float(value), 0.0) if value else None
+    except ValueError:
+        return None
+
+
+def _raise_if_refused(exc: Exception, symbol: str, index: int, total: int) -> None:
+    if not isinstance(exc, HTTPError) or exc.code not in REFUSAL_HTTP_CODES:
+        return
+    retry_after = exc.headers.get("Retry-After") if exc.headers else None
+    raise YahooRefusedError(
+        f"Yahoo is refusing requests: HTTP {exc.code} {exc.reason} for {symbol}"
+        f"{f' (Retry-After: {retry_after})' if retry_after else ''}. "
+        f"Stopped at ticker {index} of {total}; nothing was written. "
+        "This is the source refusing this client, not a problem with one ticker, "
+        "so do not rerun it in a loop. See docs/features/download-ohlcv.md."
+    ) from exc
+
+
 def fetch_yahoo_ohlcv_with_retry(
     symbol: str,
     days: int | None = None,
@@ -146,10 +178,14 @@ def fetch_yahoo_ohlcv_with_retry(
         try:
             return fetch_yahoo_ohlcv(symbol, days=days, start_date=start_date, end_date=end_date)
         except HTTPError as exc:
-            if exc.code != 429 or attempt >= max_retries:
+            retry_after = _retry_after_seconds(exc)
+            if (
+                exc.code != 429
+                or attempt >= max_retries
+                or (retry_after is not None and retry_after > MAX_RETRY_AFTER_SECONDS)
+            ):
                 raise
-            retry_after = exc.headers.get("Retry-After") if exc.headers else None
-            base_delay = float(retry_after) if retry_after else pause_seconds * (2 ** attempt)
+            base_delay = retry_after if retry_after is not None else pause_seconds * (2 ** attempt)
             delay = base_delay + random.uniform(0, pause_seconds)
             print(
                 f"[download-ohlcv] {symbol}: received HTTP 429, retry {attempt + 1}/{max_retries} in {delay:.1f}s"
@@ -272,6 +308,13 @@ def _publish_yahoo_results(
     return preserved_existing_output, rows_written, imported_rows
 
 
+def _open_close_status(
+    settings: Settings, db_rows: list[tuple[str, date, float, float, float]], imported_rows: int
+) -> dict[str, object] | None:
+    """Open-to-close capture over the imported bar dates; None when nothing was imported."""
+    return open_close_capture_status(settings, {row[1] for row in db_rows}) if imported_rows else None
+
+
 def download_ohlcv_command(
     settings: Settings,
     tickers: list[str],
@@ -307,6 +350,7 @@ def download_ohlcv_command(
                 pause_seconds=pause_seconds,
             )
         except (HTTPError, URLError, TimeoutError, KeyError, IndexError, json.JSONDecodeError, YahooChartError) as exc:
+            _raise_if_refused(exc, yahoo_symbol, index, total)
             print(f"[download-ohlcv] ({index}/{total}) failed {yahoo_symbol}: {exc}")
             failures.append({"ticker": raw_ticker, "error": str(exc)})
             continue
@@ -329,6 +373,7 @@ def download_ohlcv_command(
             "downloaded_tickers": sorted({str(row["ticker"]) for row in csv_rows}),
             "rows_written": rows_written,
             "rows_imported": imported_rows,
+            "open_close": _open_close_status(settings, db_rows, imported_rows),
             "preserved_existing_output": preserved_existing_output,
             "pause_seconds": pause_seconds,
             "max_retries": max_retries,
@@ -371,6 +416,7 @@ def import_ohlcv_excel_command(
                 end_date=end,
             )
         except (HTTPError, URLError, TimeoutError, KeyError, IndexError, json.JSONDecodeError, YahooChartError) as exc:
+            _raise_if_refused(exc, yahoo_symbol, index, total)
             print(f"[bulk-ohlcv] ({index}/{total}) failed {yahoo_symbol}: {exc}")
             failures.append({"ticker": raw_ticker, "error": str(exc)})
             continue
@@ -394,6 +440,7 @@ def import_ohlcv_excel_command(
             "parsed_tickers": len(tickers),
             "rows_written": rows_written,
             "rows_imported": imported_rows,
+            "open_close": _open_close_status(settings, db_rows, imported_rows),
             "preserved_existing_output": preserved_existing_output,
             "range": {"start": start_date, "end": end_date},
             "pause_seconds": pause_seconds,
