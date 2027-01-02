@@ -31,7 +31,7 @@ export interface ReviewOutcome {
   /** Primary return: stored open (the previous close for daily_csv) to close. */
   returnPct: number;
   won: boolean;
-  /** Secondary open-to-close (#50); absent in older responses. */
+  /** Secondary Yahoo open-to-close (#50); absent in older responses. */
   openToClose?: PickOpenClose;
 }
 
@@ -68,7 +68,7 @@ export interface ReviewSummary {
   pickCount: number;
   minimumWinReturn: number;
   outcomes: ReviewOutcome[];
-  /** Secondary open-to-close summary (#50); absent in older responses. */
+  /** Secondary Yahoo open-to-close summary (#50); absent in older responses. */
   openToClose?: OpenCloseSummary;
   missedMoversStatus: MissedMoversStatus;
   missedMovers: MissedMover[];

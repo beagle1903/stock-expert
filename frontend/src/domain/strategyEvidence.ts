@@ -27,7 +27,7 @@ export interface PilotSessionArm {
   wins: number;
   averageReturn: number;
   isComplete: boolean;
-  /** Secondary open-to-close (#50); display only, never a pilot input. */
+  /** Secondary Yahoo open-to-close (#50); display only, never a pilot input. */
   openToClose?: OpenCloseSummary;
 }
 

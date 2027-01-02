@@ -14,7 +14,6 @@
 - `stock_expert/config.py`: paths and thresholds
 - `stock_expert/web_api.py`: loopback-only routine preview/execution adapter around the existing CLI
 - `stock_expert/yahoo.py`: optional Yahoo OHLCV downloader; CSV export under `data/` except live CSVs; SQLite import publishes `yahoo_ohlcv` snapshots
-- `stock_expert/datastore.py`: reads hand-downloaded Borsa İstanbul DataStore files and captures open-to-close evidence (`import-datastore-prices`); never goes online
 - `scripts/validate_docs_update.py`: docs-update validator run by the Claude Code Stop hook; see `docs/context/docs-stop-hook.md`
 - `Dockerfile`, `compose.yaml`, `scripts/docker.ps1`, `scripts/docker_entrypoint.py`: containers for the CLI, API, and console on the repo `data/` folder; `scripts/check_docker.py` is their CI smoke check. See `docs/features/docker.md`
 - `.claude/settings.json`: registers the project `Stop` hook that runs the validator
@@ -35,7 +34,7 @@
 - The latest review, pick outcomes, and captured missed movers are read from SQLite through `GET /api/reviews/latest`; historical summaries use `GET /api/reviews/history`, and selected immutable detail uses `GET /api/reviews/{id}`. Picks, diagnostics, exposure, snapshot, and timeline panels remain persisted evidence from the picks endpoint.
 - `GET /api/strategy-evidence` provides bounded read-only Strategy Lab aggregates from review-owned candidate outcomes, immutable pilot sessions, and exact signal snapshots. It accepts 5/10/20/all windows plus an optional end review date and does not invoke ranking or selection logic. Its `factorEvidence` section (#43) reports per-field rank IC, hit rate and rank-band returns as descriptive evidence.
 - `GET /api/strategy-playback/{review_id}` returns one review-owned operational basket, exact signal snapshot context, stored strategy metadata, paired pilot arms, and eventual outcome without recomputation or latest-snapshot fallback.
-- `GET /api/snapshots/history` lists every published `snapshot_runs` row newest-first (including pick-less imports). `GET /api/snapshots/{id}` returns captured provenance, mapping-failure names, and prior-snapshot comparison by `id < selected`. Both return `marketDate`, `skippedStaleCount`, and `marketDateOverride`, each null when its column is NULL (#100). These routes do not invoke ranking; `/api/picks/latest` still selects the newest snapshot that owns picks.
+- `GET /api/snapshots/history` lists every published `snapshot_runs` row newest-first (including pick-less imports). `GET /api/snapshots/{id}` returns captured provenance, mapping-failure names, and prior-snapshot comparison by `id < selected` among `daily_csv` and `legacy` runs. Both return `marketDate`, `skippedStaleCount`, and `marketDateOverride`, each null when its column is NULL (#100). These routes do not invoke ranking; `/api/picks/latest` still selects the newest snapshot that owns picks.
 - A successful web routine reloads the dashboard adapter so the Reviews screen reflects the newly persisted review without a page refresh.
 - Data & Runs is the only mutating web surface. Its local API invokes `python -m stock_expert routine` without changing strategy or SQLite semantics.
 - The dashboard does not expose order execution, live quotes, portfolios, forecasts, or target prices.

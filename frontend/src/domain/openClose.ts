@@ -1,5 +1,5 @@
 /**
- * Secondary open-to-close return from optional opening-price bars (issue #50).
+ * Secondary open-to-close return from optional Yahoo OHLCV bars (issue #50).
  * The primary return runs previous close to close (fiyat.csv has no open), so it
  * includes the overnight gap. Display only: never used for ranking or decisions.
  */
@@ -7,7 +7,7 @@ export type OpenCloseStatus = "captured" | "not_captured";
 
 export interface PickOpenClose {
   status: OpenCloseStatus;
-  basis: "open_to_close";
+  basis: "yahoo_open_to_close";
   source: string | null;
   sourceSnapshotId: number | null;
   openPrice: number | null;
@@ -19,9 +19,8 @@ export interface PickOpenClose {
 
 export interface OpenCloseSummary {
   status: "captured" | "partial" | "not_captured";
-  basis: "open_to_close";
-  /** Source labels joined with "+"; null when nothing is captured. */
-  source: string | null;
+  basis: "yahoo_open_to_close";
+  source: string;
   capturedCount: number;
   pickCount: number;
   averageReturn: number | null;

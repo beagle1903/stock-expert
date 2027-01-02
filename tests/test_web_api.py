@@ -1587,6 +1587,29 @@ class RoutineWebApiTests(unittest.TestCase):
             },
         )
 
+    def test_snapshot_comparison_skips_opening_price_runs(self) -> None:
+        captured = {
+            "rows_read": 652,
+            "distinct_tickers": 652,
+            "skipped_unmapped_count": 0,
+            "skipped_malformed_count": 0,
+            "unmapped_names": [],
+        }
+        prior_id = self._insert_captured_snapshot(
+            snapshot_date="2026-04-20", imported_at="2026-04-20 18:00:00", ticker_coverage=0.95, **captured
+        )
+        yahoo_id = create_snapshot_run(self.settings, date(2026, 4, 20), "yahoo_ohlcv", "yahoo")
+        current_id = self._insert_captured_snapshot(
+            snapshot_date="2026-04-21", imported_at="2026-04-21 18:00:00", ticker_coverage=0.40, **captured
+        )
+
+        comparison = load_snapshot_detail(self.settings, current_id)["comparison"]
+
+        self.assertEqual(comparison["priorSnapshotId"], prior_id)
+        self.assertTrue(comparison["coverageRegression"])
+        # The Yahoo run stays listed.
+        self.assertIn(yahoo_id, [item["id"] for item in load_snapshot_history(self.settings)])
+
     def test_create_snapshot_run_serializes_not_captured_null_metrics(self) -> None:
         snapshot_id = create_snapshot_run(self.settings, date(2026, 4, 21), "test", "data")
 

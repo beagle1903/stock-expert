@@ -27,6 +27,7 @@ from stock_expert.database import (
     upsert_prices,
 )
 from stock_expert.open_close import (
+    OPEN_CLOSE_SOURCE,
     check_open_close_bar,
     gap_contribution,
     open_close_return,
@@ -43,12 +44,12 @@ TRADE_DATE = date(2026, 11, 19)
 TICKERS = [f"T{index}" for index in range(8)]
 
 
-def _captured(otc_return: float, snapshot_id: int = 7, source: str = YAHOO_OHLCV_SOURCE) -> dict[str, object]:
+def _captured(otc_return: float, snapshot_id: int = 7) -> dict[str, object]:
     return {
         "otc_return_pct": otc_return,
         "otc_open_price": 10.0,
         "otc_close_price": 10.0 * (1 + otc_return),
-        "otc_source_label": source,
+        "otc_source_label": OPEN_CLOSE_SOURCE,
         "otc_source_snapshot_id": snapshot_id,
     }
 
@@ -101,14 +102,6 @@ class OpenCloseMathTests(unittest.TestCase):
             [(0.06, pick_open_close(0.06, _captured(0.02))), (0.00, pick_open_close(0.0, _captured(-0.02)))]
         )
         self.assertEqual(full["status"], "captured")
-        self.assertEqual((none["source"], full["source"]), (None, "yahoo_ohlcv"))
-        mixed = open_close_summary(
-            [
-                (0.06, pick_open_close(0.06, _captured(0.02))),
-                (0.00, pick_open_close(0.0, _captured(-0.02, source="bist_datastore"))),
-            ]
-        )
-        self.assertEqual(mixed["source"], "bist_datastore+yahoo_ohlcv")
         self.assertEqual(full["averageReturn"], 0.0)
         self.assertEqual(full["primaryAverageReturn"], 0.03)
         self.assertEqual(full["gapContribution"], 0.03)
@@ -535,48 +528,6 @@ class OpenCloseMigrationTests(unittest.TestCase):
                 for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'open_close_returns'")
             }
         self.assertEqual(triggers, {"open_close_returns_immutable", "open_close_returns_no_delete"})
-
-    def test_version_four_table_keeps_its_rows_and_accepts_the_datastore_label(self) -> None:
-        self.assertGreaterEqual(SCHEMA_VERSION, 5)
-        init_db(self.settings)
-        insert = (
-            "INSERT INTO open_close_returns (review_date, ticker, source_label, source_snapshot_id, open_price, "
-            "close_price, return_pct, captured_at) VALUES ('2026-11-19', ?, ?, 1, 10, 11, 0.1, '2026-11-20 08:00:00')"
-        )
-        with connect(self.settings) as conn:
-            # The table as user_version 3 and 4 had it: one allowed label.
-            old = conn.execute("SELECT sql FROM sqlite_master WHERE name = 'open_close_returns'").fetchone()[0]
-            old = old.replace("IN ('yahoo_ohlcv', 'bist_datastore')", "= 'yahoo_ohlcv'")
-            self.assertNotIn("bist_datastore", old)
-            triggers = [
-                row[0]
-                for row in conn.execute("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'open_close_returns'")
-            ]
-            conn.execute("DROP TABLE open_close_returns")
-            for statement in (old, *triggers):
-                conn.execute(statement)
-            conn.execute("INSERT INTO snapshot_runs (snapshot_date, source_label, source_dir) VALUES ('2026-11-19', 'yahoo_ohlcv', 'x')")
-            conn.execute(insert, ("AAA", "yahoo_ohlcv"))
-            conn.execute("PRAGMA user_version = 4")
-        with connect(self.settings) as conn:
-            with self.assertRaises(sqlite3.IntegrityError):
-                conn.execute(insert, ("BBB", "bist_datastore"))
-            before = [tuple(row) for row in conn.execute("SELECT * FROM open_close_returns")]
-
-        init_db(self.settings)
-        init_db(self.settings)  # idempotent
-
-        with connect(self.settings) as conn:
-            self.assertEqual([tuple(row) for row in conn.execute("SELECT * FROM open_close_returns")], before)
-            self.assertEqual(int(conn.execute("PRAGMA user_version").fetchone()[0]), SCHEMA_VERSION)
-            conn.execute(insert, ("BBB", "bist_datastore"))
-            with self.assertRaises(sqlite3.IntegrityError):
-                conn.execute(insert, ("CCC", "other"))
-            for statement in ("UPDATE open_close_returns SET return_pct = 0", "DELETE FROM open_close_returns"):
-                with self.assertRaisesRegex(sqlite3.IntegrityError, "immutable evidence"):
-                    conn.execute(statement)
-            leftovers = conn.execute("SELECT name FROM sqlite_master WHERE name LIKE 'open_close_returns_old%'").fetchall()
-            self.assertEqual(leftovers, [])
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@ import json
 import sqlite3
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
-from typing import TYPE_CHECKING, Iterable, Iterator, NotRequired, TypedDict
+from typing import Iterable, Iterator, NotRequired, TypedDict
 
 from stock_expert.config import Settings
 from stock_expert.benchmark import UniverseBenchmark
@@ -18,7 +18,7 @@ from stock_expert.models import (
     SignalRow,
     Weights,
 )
-from stock_expert.open_close import BarCheck, check_open_close_bar, open_close_return
+from stock_expert.open_close import check_open_close_bar, open_close_return
 from stock_expert.pilot import (
     LLM_PILOT_DECISION_REASON,
     LLM_PILOT_PREFIX,
@@ -28,13 +28,9 @@ from stock_expert.pilot import (
 from stock_expert.session_coverage import CoverageSnapshot
 from stock_expert.signal_window import SignalWindowCoverage
 
-if TYPE_CHECKING:
-    from stock_expert.datastore import DatastoreBar
-
 
 MAX_SNAPSHOT_MAPPING_FAILURES = 50
 YAHOO_OHLCV_SOURCE = "yahoo_ohlcv"
-BIST_DATASTORE_SOURCE = "bist_datastore"
 DAILY_CSV_SOURCE = "daily_csv"
 LEGACY_SOURCE = "legacy"
 OPERATIONAL_SNAPSHOT_SOURCES = (DAILY_CSV_SOURCE, LEGACY_SOURCE)
@@ -581,9 +577,8 @@ def _ensure_review_integrity(conn: sqlite3.Connection) -> None:
 # PRAGMA user_version: 1 = candidate_outcomes rebuilt with an owning review (#51);
 # 2 = snapshot_runs records the Zaman market date and stale-row count (#46);
 # 3 = open_close_returns, the secondary Yahoo open-to-close evidence (#50);
-# 4 = deep_candidate_outcomes, review outcomes below the top stored ranks (#98);
-# 5 = open_close_returns also accepts Borsa Istanbul DataStore bars (#121).
-SCHEMA_VERSION = 5
+# 4 = deep_candidate_outcomes, review outcomes below the top stored ranks (#98).
+SCHEMA_VERSION = 4
 
 # Secondary, source-labeled open-to-close return per (review date, ticker) for
 # reviewed picks and both bucketed-default pilot arms (#50). Kept apart from every
@@ -595,7 +590,7 @@ _OPEN_CLOSE_RETURNS_STATEMENTS = (
     CREATE TABLE IF NOT EXISTS open_close_returns (
         review_date TEXT NOT NULL,
         ticker TEXT NOT NULL,
-        source_label TEXT NOT NULL CHECK (source_label IN ('{YAHOO_OHLCV_SOURCE}', '{BIST_DATASTORE_SOURCE}')),
+        source_label TEXT NOT NULL CHECK (source_label = '{YAHOO_OHLCV_SOURCE}'),
         source_snapshot_id INTEGER NOT NULL REFERENCES snapshot_runs(id),
         open_price REAL NOT NULL CHECK (open_price > 0),
         close_price REAL NOT NULL CHECK (close_price > 0),
@@ -697,8 +692,6 @@ def _apply_versioned_migrations(conn: sqlite3.Connection) -> None:
             _create_open_close_returns(conn)
         if version < 4:
             _create_deep_candidate_outcomes(conn)
-        if version in (3, 4):
-            _widen_open_close_sources(conn)
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         conn.execute("COMMIT")
     except BaseException:
@@ -717,17 +710,6 @@ def _create_open_close_returns(conn: sqlite3.Connection) -> None:
     # Statement by statement: executescript would commit the migration transaction.
     for statement in _OPEN_CLOSE_RETURNS_STATEMENTS:
         conn.execute(statement)
-
-
-def _widen_open_close_sources(conn: sqlite3.Connection) -> None:
-    """Rebuild open_close_returns for the wider source CHECK, which SQLite cannot alter.
-    Rows are copied unchanged; the triggers are dropped first because their names stay taken."""
-    conn.execute("DROP TRIGGER IF EXISTS open_close_returns_immutable")
-    conn.execute("DROP TRIGGER IF EXISTS open_close_returns_no_delete")
-    conn.execute("ALTER TABLE open_close_returns RENAME TO open_close_returns_old")
-    _create_open_close_returns(conn)
-    conn.execute("INSERT INTO open_close_returns SELECT * FROM open_close_returns_old")
-    conn.execute("DROP TABLE open_close_returns_old")
 
 
 def _create_deep_candidate_outcomes(conn: sqlite3.Connection) -> None:
@@ -1183,100 +1165,6 @@ def _capture_open_close_returns_conn(conn: sqlite3.Connection, review_date: date
     return len(agreeing)
 
 
-def _disagreement(day: date, ticker: str, check: BarCheck, stored: tuple, bar_close: float, bar_previous: float | None) -> dict[str, object]:
-    return {
-        "review_date": day.isoformat(),
-        "ticker": ticker,
-        "reason": check.status,
-        "stored_previous_close": stored[0],
-        "stored_close": stored[1],
-        "bar_previous_close": bar_previous,
-        "bar_close": bar_close,
-    }
-
-
-def import_open_close_bars(
-    settings: Settings, bars: Iterable[DatastoreBar], source_label: str, dry_run: bool = False
-) -> dict[str, object]:
-    """Capture open-to-close rows from operator-supplied end-of-day files (#121).
-
-    Only bars that become evidence are stored: a reviewed (review date, ticker) pair
-    with no captured row, whose close agrees with the stored review price. Prices are
-    taken as traded, so an adjusted file shows up as disagreements. Everything else is
-    counted or listed. One transaction; ``dry_run`` reports without writing.
-    """
-    by_day: dict[date, dict[str, DatastoreBar]] = {}
-    for bar in bars:
-        by_day.setdefault(bar.day, {})[bar.ticker] = bar
-    reviewed_count = already_captured = captured = 0
-    disagreements: list[dict[str, object]] = []
-    missing: list[dict[str, str]] = []
-    with connect(settings) as conn:
-        for day in sorted(by_day):
-            reviewed = _reviewed_prices_conn(conn, day)
-            done = {
-                str(row["ticker"])
-                for row in conn.execute("SELECT ticker FROM open_close_returns WHERE review_date = ?", (day.isoformat(),))
-            }
-            reviewed_count += len(reviewed)
-            already_captured += len(reviewed.keys() & done)
-            agreeing = []
-            for ticker in sorted(reviewed.keys() - done):
-                bar = by_day[day].get(ticker)
-                if bar is None:
-                    missing.append({"review_date": day.isoformat(), "ticker": ticker})
-                    continue
-                check = check_open_close_bar(*reviewed[ticker], bar.close_price, None)
-                if check.agrees:
-                    agreeing.append(bar)
-                else:
-                    disagreements.append(_disagreement(day, ticker, check, reviewed[ticker], bar.close_price, None))
-            captured += len(agreeing)
-            if agreeing and not dry_run:
-                _insert_open_close_bars_conn(conn, day, agreeing, source_label)
-    return {
-        "reviewed": reviewed_count,
-        "already_captured": already_captured,
-        "captured": captured,
-        "disagreements": disagreements,
-        "missing": missing,
-    }
-
-
-def _insert_open_close_bars_conn(
-    conn: sqlite3.Connection, day: date, bars: list[DatastoreBar], source_label: str
-) -> None:
-    snapshot_id = conn.execute(
-        "INSERT INTO snapshot_runs (snapshot_date, source_label, source_dir) VALUES (?, ?, ?)",
-        (day.isoformat(), source_label, ", ".join(sorted({bar.file_name for bar in bars}))),
-    ).lastrowid
-    _upsert_prices_conn(
-        conn,
-        [(snapshot_id, bar.ticker, day.isoformat(), bar.open_price, bar.close_price, bar.volume) for bar in bars],
-    )
-    conn.executemany(
-        """
-        INSERT INTO open_close_returns (
-            review_date, ticker, source_label, source_snapshot_id,
-            open_price, close_price, return_pct
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-        """,
-        [
-            (
-                day.isoformat(),
-                bar.ticker,
-                source_label,
-                snapshot_id,
-                bar.open_price,
-                bar.close_price,
-                open_close_return(bar.open_price, bar.close_price),
-            )
-            for bar in bars
-        ],
-    )
-
-
 def open_close_capture_status(settings: Settings, review_dates: Iterable[date]) -> dict[str, object]:
     """Read-only: how many reviewed (review date, ticker) pairs on these dates have an
     open-to-close row, and which stored bars were refused by the price check (#121)."""
@@ -1292,14 +1180,15 @@ def open_close_capture_status(settings: Settings, review_dates: Iterable[date]) 
                 "SELECT COUNT(*) FROM open_close_returns WHERE review_date = ?", (day.isoformat(),)
             ).fetchone()[0]
             disagreements.extend(
-                _disagreement(
-                    day,
-                    bar["ticker"],
-                    bar["check"],
-                    (bar["stored_previous_close"], bar["stored_close"]),
-                    bar["close_price"],
-                    bar["previous_close"],
-                )
+                {
+                    "review_date": day.isoformat(),
+                    "ticker": bar["ticker"],
+                    "reason": bar["check"].status,
+                    "stored_previous_close": bar["stored_previous_close"],
+                    "stored_close": bar["stored_close"],
+                    "bar_previous_close": bar["previous_close"],
+                    "bar_close": bar["close_price"],
+                }
                 for bar in _uncaptured_open_close_bars_conn(conn, day)
                 if not bar["check"].agrees
             )

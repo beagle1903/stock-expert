@@ -136,7 +136,7 @@ def _serialize_missed_mover(row: Any) -> dict[str, Any]:
     }
 
 
-# Secondary open-to-close columns (#50), LEFT JOINed as alias ``otc`` on the
+# Secondary Yahoo open-to-close columns (#50), LEFT JOINed as alias ``otc`` on the
 # pick's own review date; NULL means not_captured. Display only.
 _OPEN_CLOSE_COLUMNS = """
     otc.return_pct AS otc_return_pct, otc.open_price AS otc_open_price,
@@ -410,8 +410,8 @@ def load_snapshot_detail(settings: Settings, snapshot_id: int) -> dict[str, Any]
         ).fetchone()
         if selected is None:
             return None
-        # Operational runs only: an open-price import between two daily snapshots must
-        # not hide a coverage regression (#121).
+        # Operational runs only: a Yahoo import between two daily snapshots
+        # must not hide a coverage regression (#121).
         prior = connection.execute(
             f"""
             SELECT {_SNAPSHOT_QUALITY_COLUMNS}

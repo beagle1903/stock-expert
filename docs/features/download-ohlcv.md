@@ -1,7 +1,7 @@
 # Feature: Download OHLCV
 
 - Yahoo is an optional secondary path. It is not part of `routine`.
-- **Status (2027-01-01, GitHub issue #121): Yahoo refuses this path. Opening prices now come from Borsa İstanbul DataStore files**, imported with `import-datastore-prices`. See "Opening-price source" below.
+- **Status (2027-01-02, GitHub issue #121): Yahoo refuses this path, and there is no replacement source, so open-to-close figures stay `not_captured`.** See "Opening-price source" below.
 - CLI tickers are alphanumeric BIST codes (optional `.IS`); invalid codes are reported and skipped.
 - Fetch windows honor `--days` or Excel `--start-date`/`--end-date` with a five-day start buffer and inclusive end.
 - Retries cover HTTP 429 (`Retry-After` or backoff), transient network errors, and malformed JSON. Empty, error, or zero-bar chart payloads fail that ticker without retry.
@@ -30,29 +30,10 @@ Needed: daily opens for 310 tickers on 129 review dates, 2026-04-15 to 2026-12-3
 
 | Source | Coverage | Adjustment | Cost and access | Terms |
 | --- | --- | --- | --- | --- |
-| [Borsa İstanbul DataStore](https://datastore.borsaistanbul.com/product-type/3196), end-of-day price and volume | One CSV per month; 2026-04 to 2026-12 are all listed. Columns include previous close, open and close. Ticker coverage not checked (needs a file) | Not stated; a separate adjusted series exists, so these are presumably as traded | Shown as 0 TL when signed out; confirm after sign-in. Needs an account | The usage undertaking shown on the site: own work only (2.2), no sharing with anyone (3.1.2, 3.5), delete copies and analyses if asked in writing (3.1.5), no bots or collecting software (4.3) |
+| [Borsa İstanbul DataStore](https://datastore.borsaistanbul.com/product-type/3196), end-of-day price and volume | One CSV per month; 2026-04 to 2026-12 are all listed. Columns include previous close, open and close. Ticker coverage not checked (needs a file) | Not stated; a separate adjusted series exists, so these are presumably as traded | Listed at 0 TL when signed out, but asked for payment after sign-in (reported by the user, 2027-01-02; amount not recorded). Needs an account | The usage undertaking shown on the site: own work only (2.2), no sharing with anyone (3.1.2, 3.5), delete copies and analyses if asked in writing (3.1.5), no bots or collecting software (4.3) |
 | [Twelve Data](https://twelvedata.com/exchanges/xist) | 309 of 310 tickers in its [public list](https://api.twelvedata.com/stocks?exchange=BIST) (not APYVC). History depth not stated | `adjust` parameter, including `none` | Listed from the Grow plan, [$29 a month](https://twelvedata.com/pricing). Needs an account and key | [Internal use; stored data must be deleted within 30 days of the subscription ending](https://twelvedata.com/terms) (12.5, 16.2), which conflicts with permanent rows that store prices |
 | [istfin](https://api.istfin.com/fiyatlandirma) | Daily bars for the last 90 days only, so no backfill | Not stated | 399 TL a month. Needs an account and key | [Personal use; no systematic copying into a database](https://api.istfin.com/yasal/kullanim-kosullari) |
 
 Ruled out: [EODHD](https://eodhd.com/list-of-stock-markets) and [EODData](https://www.eoddata.com/) do not list Borsa İstanbul; marketstack's [ticker list](https://marketstack.com/download/supported_tickers_2.csv) has no Borsa İstanbul tickers; [İş Yatırım](https://www.isyatirim.com.tr/tr-tr/analiz/hisse/Sayfalar/Tarihsel-Fiyat-Bilgileri.aspx) shows no opening price and bars copying. Not checked: Financial Modeling Prep (its pages returned 403) and bist-api.com (timed out).
 
-Chosen by the user on 2027-01-01: DataStore.
-
-### Importing DataStore files
-
-The operator signs in to DataStore, accepts its undertaking and downloads the monthly `PP_GUNSONUFIYATHACIM.M.<YYYYMM>.csv` files by hand. Nothing in this repository contacts DataStore, because its undertaking bars automated access. Keep the files in a folder outside the repository. `.gitignore` also blocks their names, but never put prices from them in issues, pull requests, the wiki or test fixtures.
-
-```powershell
-python -m stock_expert import-datastore-prices --input D:\bist-datastore --dry-run
-python -m stock_expert import-datastore-prices --input D:\bist-datastore
-```
-
-- `--input` takes files, or folders holding files with that name. `--dry-run` prints the same report and writes no evidence; like every database command it first brings the schema up to date. Always dry-run first, because captured rows are permanent.
-- The reader follows the published layout: two header rows (Turkish, then English), UTF-8, semicolons, ISO dates, decimal points. It finds columns by their Turkish names and stops, naming the file and line, at anything it cannot read, such as a row with too many or too few values. It has not met a real file yet.
-- It uses `ACILIS FIYATI`, the first price of the day, and `KAPANIS FIYATI`, and only equity series (`<ticker>.E`) that traded.
-- A bar is captured only for a reviewed (review date, ticker) pair with no row yet, and only when its close is within 0.5% of the stored review close. The daily-return route above is not used: these prices are taken as traded, so an adjusted file would show up as disagreements.
-- The report counts `reviewed` pairs on the files' dates, `already_captured` and `captured`, and lists `disagreements` and `missing` (no bar for that ticker and date). Pairs on dates with no bar in the files are not counted, so compare `reviewed` with the number of pairs you expect; a file that was cut short shows up only there.
-- No stored figure can check the open itself; only the close is compared.
-- The Snapshots view lists these runs under their own label.
-- Only captured bars are stored, one non-operational `bist_datastore` snapshot run per review date with the file name as its source. The import is one transaction, and a rerun adds nothing.
-- DataStore publishes a month at a time, so new reviews stay `not_captured` until that month's file is imported.
+Decided by the user on 2027-01-02: do not pay for opening prices, so DataStore is not used. An import for its files was built and removed again before it was merged (commit `792fc5a` on PR #124). Every source checked costs money or does not fit, so the figure stays `not_captured` until a free, permitted source turns up. Nothing else depends on it.

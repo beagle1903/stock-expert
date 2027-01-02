@@ -1,4 +1,4 @@
-// Issue #50: the secondary open-to-close figure next to the primary return.
+// Issue #50: the secondary Yahoo open-to-close figure next to the primary return.
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -11,8 +11,8 @@ import { openCloseArmParts, openCloseArmText, openCloseSummaryDisplay, pickOpenC
 
 const captured = (returnPct, gapContribution) => ({
   status: "captured",
-  basis: "open_to_close",
-  source: "bist_datastore",
+  basis: "yahoo_open_to_close",
+  source: "yahoo_ohlcv",
   sourceSnapshotId: 300,
   openPrice: 10,
   closePrice: 10 * (1 + returnPct),
@@ -21,7 +21,7 @@ const captured = (returnPct, gapContribution) => ({
 });
 const notCaptured = {
   status: "not_captured",
-  basis: "open_to_close",
+  basis: "yahoo_open_to_close",
   source: null,
   sourceSnapshotId: null,
   openPrice: null,
@@ -34,7 +34,6 @@ test("pick display shows open-to-close and gap, or not captured", () => {
   assert.deepEqual(pickOpenCloseDisplay(captured(0.02, 0.035)), {
     captured: true,
     text: "+2.00%",
-    sourceText: "DataStore",
     tone: "positive",
     gapText: "+3.50%",
   });
@@ -48,23 +47,23 @@ test("pick display shows open-to-close and gap, or not captured", () => {
 });
 
 test("arm text shows partial coverage visibly and never reads not captured as zero", () => {
-  const base = { basis: "open_to_close", source: "bist_datastore", primaryAverageReturn: 0.03, gapContribution: 0.02 };
+  const base = { basis: "yahoo_open_to_close", source: "yahoo_ohlcv", primaryAverageReturn: 0.03, gapContribution: 0.02 };
   assert.equal(
     openCloseArmText({ ...base, status: "partial", capturedCount: 2, pickCount: 5, averageReturn: 0.01 }),
-    "O→C (DataStore) +1.00% (2 of 5 picks) · gap +2.00%",
+    "Yahoo O→C +1.00% (2 of 5 picks) · gap +2.00%",
   );
   assert.equal(
     openCloseArmText({ ...base, status: "captured", capturedCount: 5, pickCount: 5, averageReturn: 0.01 }),
-    "O→C (DataStore) +1.00% · gap +2.00%",
+    "Yahoo O→C +1.00% · gap +2.00%",
   );
-  assert.equal(openCloseArmText(undefined), "O→C: not captured");
+  assert.equal(openCloseArmText(undefined), "Yahoo O→C: not captured");
 });
 
 test("summary display names coverage, the like-for-like primary, and the gap", () => {
   const display = openCloseSummaryDisplay({
     status: "partial",
-    basis: "open_to_close",
-    source: "bist_datastore",
+    basis: "yahoo_open_to_close",
+    source: "yahoo_ohlcv",
     capturedCount: 2,
     pickCount: 3,
     averageReturn: 0.01,
@@ -78,20 +77,12 @@ test("summary display names coverage, the like-for-like primary, and the gap", (
   assert.equal(display.gapText, "+2.00%");
   assert.match(display.detail, /2 of 3 picks/);
   assert.match(display.detail, /primary \+3\.00%/);
-  assert.match(display.detail, /^Borsa İstanbul DataStore open to close/);
   // Older API responses without the field read as not captured, never as zero.
   for (const missing of [undefined, { status: "not_captured", averageReturn: null }]) {
     const none = openCloseSummaryDisplay(missing);
     assert.equal(none.captured, false);
     assert.equal(none.text, "Not captured");
   }
-});
-
-test("the summary names the source that supplied the bars", () => {
-  const base = { status: "captured", basis: "open_to_close", capturedCount: 2, pickCount: 2, averageReturn: 0.01, primaryAverageReturn: 0.03, gapContribution: 0.02 };
-  assert.match(openCloseSummaryDisplay({ ...base, source: "yahoo_ohlcv" }).detail, /^Yahoo open to close/);
-  assert.match(openCloseSummaryDisplay({ ...base, source: "bist_datastore+yahoo_ohlcv" }).detail, /^Borsa İstanbul DataStore and Yahoo open to close/);
-  assert.match(openCloseSummaryDisplay({ ...base, source: "new_source" }).detail, /^new_source open to close/);
 });
 
 let server;
@@ -125,8 +116,8 @@ test("review panel shows both bases for each pick", async () => {
     ],
     openToClose: {
       status: "partial",
-      basis: "open_to_close",
-      source: "bist_datastore",
+      basis: "yahoo_open_to_close",
+      source: "yahoo_ohlcv",
       capturedCount: 1,
       pickCount: 2,
       averageReturn: 0.02,
@@ -137,11 +128,7 @@ test("review panel shows both bases for each pick", async () => {
     missedMovers: [],
   };
   const html = renderToStaticMarkup(createElement(ReviewPanel, { review }));
-  assert.match(html, /Open to close/);
-  assert.match(html, /Borsa İstanbul DataStore open to close on 1 of 2 picks/);
-  assert.doesNotMatch(html, /Yahoo/);
-  // Each captured pick names its own source; a pick without a figure names none.
-  assert.equal(html.match(/<small class="neutral"> DataStore<\/small>/g).length, 1);
+  assert.match(html, /Open to close \(Yahoo\)/);
   assert.match(html, />Gap</);
   assert.match(html, /\+5\.00%.*\+2\.00%.*\+3\.00%/s);
   assert.match(html, /Not captured/);
@@ -156,8 +143,8 @@ test("review panel shows both bases for each pick", async () => {
 
 const armSummary = (averageReturn, gapContribution) => ({
   status: "partial",
-  basis: "open_to_close",
-  source: "bist_datastore",
+  basis: "yahoo_open_to_close",
+  source: "yahoo_ohlcv",
   capturedCount: 2,
   pickCount: 5,
   averageReturn,
@@ -165,7 +152,7 @@ const armSummary = (averageReturn, gapContribution) => ({
   gapContribution,
 });
 
-test("arm parts tone only the open-to-close value; the gap stays neutral", () => {
+test("arm parts tone only the Yahoo value; the gap stays neutral", () => {
   const up = openCloseArmParts(armSummary(0.0025, 0.0072));
   assert.equal(up.valueText, "+0.25%");
   assert.equal(up.valueTone, "positive");
@@ -173,12 +160,10 @@ test("arm parts tone only the open-to-close value; the gap stays neutral", () =>
   assert.equal(up.gapText, " · gap +0.72%");
   assert.equal(up.gapTone, "neutral");
   assert.equal(openCloseArmParts(armSummary(-0.01, -0.02)).valueTone, "negative");
-  assert.equal(openCloseArmParts(undefined).label, "O→C: not captured");
+  assert.equal(openCloseArmParts(undefined).label, "Yahoo O→C: not captured");
 });
 
 function assertNeutralGap(html) {
-  // The source is visible text, not only a tooltip.
-  assert.match(html, />O→C \(DataStore\) </);
   assert.match(html, /<span class="open-close-value positive">\+0\.25%<\/span>/);
   assert.match(html, /<span class="open-close-gap neutral"> · gap \+0\.72%<\/span>/);
   // The whole line no longer carries the value's sign colour.
@@ -199,7 +184,7 @@ test("pilot comparison cards and Strategy Lab session rows keep the gap neutral"
   assertNeutralGap(renderToStaticMarkup(createElement(OpenCloseArmLine, { summary: arm("bucketed").openToClose })));
   assert.match(
     renderToStaticMarkup(createElement(OpenCloseArmLine, { summary: undefined })),
-    /<small class="open-close-inline neutral"[^>]*>O→C: not captured<\/small>/,
+    /<small class="open-close-inline neutral"[^>]*>Yahoo O→C: not captured<\/small>/,
   );
 
   const { PilotSessionTable } = await server.ssrLoadModule("/src/components/StrategyLabPanels.tsx");

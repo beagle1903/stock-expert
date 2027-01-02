@@ -8,7 +8,6 @@ from datetime import date
 from stock_expert.config import get_settings
 from stock_expert.daily_csv import DailyCsvError, import_daily_csv_command, import_daily_csv_folder_command
 from stock_expert.database import init_db
-from stock_expert.datastore import DatastoreFileError, import_datastore_command
 from stock_expert.investing_csv import InvestingCsvError, refresh_investing_csvs_command
 from stock_expert.services import (
     LlmShadowRun,
@@ -112,14 +111,6 @@ def build_parser() -> argparse.ArgumentParser:
     bulk_parser.add_argument("--max-retries", type=int, default=5, help="Max retries per ticker")
     bulk_parser.add_argument("--batch-size", type=int, default=25, help="Pause after each batch of tickers")
     bulk_parser.add_argument("--batch-pause-seconds", type=float, default=20.0, help="Pause between batches")
-    datastore_parser = subparsers.add_parser(
-        "import-datastore-prices",
-        help="Capture open-to-close returns from Borsa Istanbul DataStore end-of-day files you downloaded",
-    )
-    datastore_parser.add_argument(
-        "--input", nargs="+", required=True, help="PP_GUNSONUFIYATHACIM CSV files, or folders holding them"
-    )
-    datastore_parser.add_argument("--dry-run", action="store_true", help="Report what would be captured without writing")
     csv_parser = subparsers.add_parser("import-daily-csv", help="Import daily snapshot CSV files from the data folder")
     csv_parser.add_argument("--date", dest="as_of", required=True, help="Snapshot date in YYYY-MM-DD format")
     csv_parser.add_argument("--data-dir", default="data", help="Directory containing fiyat/performans/teknik/temel csv files")
@@ -264,13 +255,6 @@ def main() -> int:
             )
         except YahooRefusedError as exc:
             print(f"import-ohlcv-excel: {exc}", file=sys.stderr)
-            return 1
-        return 0
-    if args.command == "import-datastore-prices":
-        try:
-            print(import_datastore_command(settings, args.input, dry_run=args.dry_run))
-        except DatastoreFileError as exc:
-            print(f"import-datastore-prices: {exc}", file=sys.stderr)
             return 1
         return 0
     if args.command == "import-daily-csv":
