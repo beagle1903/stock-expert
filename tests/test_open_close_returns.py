@@ -21,12 +21,14 @@ from stock_expert.database import (
     connect,
     create_snapshot_run,
     init_db,
+    open_close_capture_status,
     persist_daily_snapshot,
     persist_yahoo_prices,
     upsert_prices,
 )
 from stock_expert.open_close import (
     OPEN_CLOSE_SOURCE,
+    check_open_close_bar,
     gap_contribution,
     open_close_return,
     open_close_summary,
@@ -105,6 +107,38 @@ class OpenCloseMathTests(unittest.TestCase):
         self.assertEqual(full["gapContribution"], 0.03)
 
 
+class BarCheckTests(unittest.TestCase):
+    """check_open_close_bar: stored previous close 10.00, stored close 10.50 (+5%) (#121)."""
+
+    def _check(self, close: float, previous: float | None = None) -> str:
+        return check_open_close_bar(10.0, 10.5, close, previous).status
+
+    def test_a_matching_close_agrees_within_half_a_percent(self) -> None:
+        for close in (10.5, 10.5 * 1.0049, 10.5 * 0.9951):
+            self.assertEqual(self._check(close), "close_match")
+        for close in (10.5 * 1.0051, 10.5 * 0.9949):
+            self.assertEqual(self._check(close), "disagrees")
+
+    def test_an_adjusted_bar_agrees_through_its_daily_return(self) -> None:
+        # Split 5:1 and a 3% dividend adjustment both scale the two closes alike.
+        for factor in (5.0, 1.03):
+            self.assertEqual(self._check(10.5 / factor, 10.0 / factor), "return_match")
+        self.assertAlmostEqual(check_open_close_bar(10.0, 10.5, 2.1, 2.0).price_ratio, 0.2)
+        # Splits and dividends lower old prices; a reverse split is refused too.
+        self.assertEqual(self._check(21.0, 20.0), "disagrees")
+        # Without an earlier bar the scale cannot be checked.
+        self.assertEqual(self._check(2.1), "disagrees")
+
+    def test_a_different_return_disagrees_within_a_quarter_percent(self) -> None:
+        self.assertEqual(self._check(2.1 * 1.002, 2.0), "return_match")
+        self.assertEqual(self._check(2.1 * 1.003, 2.0), "disagrees")
+        # A pre-close stored price is off in level and in return alike.
+        self.assertEqual(self._check(10.7, 10.0), "disagrees")
+
+    def test_missing_stored_prices_cannot_be_checked(self) -> None:
+        self.assertEqual(check_open_close_bar(None, None, 10.5, 10.0).status, "no_stored_price")
+
+
 class OpenCloseReviewTestCase(unittest.TestCase):
     def _settings(self, name: str) -> Settings:
         base_dir = Path(__file__).resolve().parent.parent / ".test_tmp" / f"otc_{name}_{uuid.uuid4().hex}"
@@ -134,13 +168,27 @@ class OpenCloseReviewTestCase(unittest.TestCase):
             [(ticker, TRADE_DATE, 10.0, 10.0 * (1.0 + 0.01 * (index - 3)), 2_000_000.0) for index, ticker in enumerate(TICKERS)],
         )
 
-    def _wild_yahoo(self, settings: Settings, days: list[date], scale: float = 1.0) -> None:
-        """Yahoo bars that would reorder every ranking if they leaked in."""
+    def _stored_close(self, ticker: str) -> float:
+        """The review-day close that _seed_review_day stores for the ticker."""
+        return 10.0 * (1.0 + 0.01 * (TICKERS.index(ticker) - 3))
+
+    def _wild_yahoo(
+        self, settings: Settings, days: list[date], scale: float = 1.0, agree: bool = True
+    ) -> None:
+        """Yahoo bars that would reorder every ranking if they leaked in.
+
+        With ``agree`` the review-day close matches the stored one, as a bar must
+        to be captured (#121); its open and volume, and every other day, stay wild.
+        """
         rows = []
         for day in days:
             for index, ticker in enumerate(TICKERS):
                 open_price = 50.0 + index
-                rows.append((ticker, day, open_price, open_price * (1.0 + scale * 0.02 * (7 - index)), 9e9))
+                close_price = open_price * (1.0 + scale * 0.02 * (7 - index))
+                if agree and day == TRADE_DATE:
+                    close_price = self._stored_close(ticker)
+                    open_price = close_price / (1.0 + scale * 0.02 * (7 - index))
+                rows.append((ticker, day, open_price, close_price, 9e9))
             rows.append(("ZZZ", day, 1.0, 9.0, 9e9))
         persist_yahoo_prices(settings, rows)
 
@@ -251,8 +299,16 @@ class YahooIsolationTests(OpenCloseReviewTestCase):
     def test_yahoo_rows_on_other_dates_are_never_used(self) -> None:
         settings = self._settings("other_dates")
         self._seed(settings)
-        # Bars the day after the review date (future) and on the signal date only.
-        self._wild_yahoo(settings, [SIGNAL_DATE, TRADE_DATE + timedelta(days=1)])
+        # Bars the day after the review date (future) and on the signal date only. Their
+        # closes equal the stored review close, so only the date filter can refuse them.
+        persist_yahoo_prices(
+            settings,
+            [
+                (ticker, day, self._stored_close(ticker) / 1.01, self._stored_close(ticker), 1.0)
+                for day in (SIGNAL_DATE, TRADE_DATE + timedelta(days=1))
+                for ticker in TICKERS
+            ],
+        )
         self._review_flow(settings)
 
         self.assertEqual(self._open_close_rows(settings), [])
@@ -269,8 +325,9 @@ class IntradayYahooTests(OpenCloseReviewTestCase):
         self._review_flow(settings)
         ticker = load_review_by_id(settings, 1)["outcomes"][0]["ticker"]
         # A download during the review session: a partial bar dated the review date.
+        close = self._stored_close(ticker)
         partial_id = create_snapshot_run(settings, TRADE_DATE, YAHOO_OHLCV_SOURCE, "test/intraday")
-        upsert_prices(settings, [(partial_id, ticker, TRADE_DATE, 10.0, 10.3, 1.0)])
+        upsert_prices(settings, [(partial_id, ticker, TRADE_DATE, close / 1.03, close, 1.0)])
         with connect(settings) as conn:
             conn.execute(
                 "UPDATE snapshot_runs SET imported_at = ? WHERE id = ?", (f"{TRADE_DATE} 15:29:59", partial_id)
@@ -279,7 +336,7 @@ class IntradayYahooTests(OpenCloseReviewTestCase):
         self.assertEqual(self._open_close_rows(settings), [])
 
         # A run imported after the close is captured, and the partial bar is not used.
-        persist_yahoo_prices(settings, [(ticker, TRADE_DATE, 10.0, 10.1, 1.0)])
+        persist_yahoo_prices(settings, [(ticker, TRADE_DATE, close / 1.01, close, 1.0)])
         rows = self._open_close_rows(settings)
         self.assertEqual([(row["ticker"], row["return_pct"]) for row in rows], [(ticker, 0.01)])
         self.assertNotEqual(rows[0]["source_snapshot_id"], partial_id)
@@ -292,7 +349,8 @@ class IntradayYahooTests(OpenCloseReviewTestCase):
         ticker = load_review_by_id(settings, 1)["outcomes"][0]["ticker"]
         # Fetched at 15:00 UTC, stored as one batch later: stamped with the fetch start.
         early = datetime(TRADE_DATE.year, TRADE_DATE.month, TRADE_DATE.day, 15, 0, tzinfo=UTC)
-        persist_yahoo_prices(settings, [(ticker, TRADE_DATE, 10.0, 10.3, 1.0)], fetched_at=early)
+        close = self._stored_close(ticker)
+        persist_yahoo_prices(settings, [(ticker, TRADE_DATE, close / 1.03, close, 1.0)], fetched_at=early)
         self.assertEqual(self._open_close_rows(settings), [])
         with connect(settings) as conn:
             stamped = conn.execute(
@@ -301,7 +359,7 @@ class IntradayYahooTests(OpenCloseReviewTestCase):
         self.assertEqual(stamped, f"{TRADE_DATE} 15:00:00")
 
         after = early + timedelta(hours=1)
-        persist_yahoo_prices(settings, [(ticker, TRADE_DATE, 10.0, 10.1, 1.0)], fetched_at=after)
+        persist_yahoo_prices(settings, [(ticker, TRADE_DATE, close / 1.01, close, 1.0)], fetched_at=after)
         self.assertEqual([row["return_pct"] for row in self._open_close_rows(settings)], [0.01])
 
 
@@ -338,7 +396,8 @@ class LateFillTests(OpenCloseReviewTestCase):
         # Capture only one reviewed pick so the payloads show partial coverage.
         review = load_review_by_id(settings, 1)
         first_ticker = review["outcomes"][0]["ticker"]
-        persist_yahoo_prices(settings, [(first_ticker, TRADE_DATE, 10.0, 10.1, 1.0)])
+        close = self._stored_close(first_ticker)
+        persist_yahoo_prices(settings, [(first_ticker, TRADE_DATE, close / 1.01, close, 1.0)])
 
         review = load_review_by_id(settings, 1)
         by_ticker = {item["ticker"]: item for item in review["outcomes"]}
@@ -367,6 +426,72 @@ class LateFillTests(OpenCloseReviewTestCase):
         session = evidence["comparison"]["sessions"][0]
         for key in ("scoreRanked", "bucketed"):
             self.assertEqual(session[key]["openToClose"], arms["score_ranked" if key == "scoreRanked" else "bucketed"]["openToClose"])
+
+
+class DisagreeingBarTests(OpenCloseReviewTestCase):
+    def _reviewed(self, name: str) -> tuple[Settings, str]:
+        settings = self._settings(name)
+        self._seed(settings)
+        self._review_flow(settings)
+        return settings, load_review_by_id(settings, 1)["outcomes"][0]["ticker"]
+
+    def test_disagreeing_bars_are_reported_and_never_captured(self) -> None:
+        settings, _ = self._reviewed("disagree")
+        before = self._primary_evidence(settings)
+        self._wild_yahoo(settings, [SIGNAL_DATE, TRADE_DATE], agree=False)
+
+        self.assertEqual(self._open_close_rows(settings), [])
+        self.assertEqual(self._primary_evidence(settings), before)
+        status = open_close_capture_status(settings, [TRADE_DATE])
+        reviewed = self._reviewed_tickers(settings)
+        self.assertEqual((status["reviewed"], status["captured"]), (len(reviewed), 0))
+        self.assertEqual(status["not_captured"], len(reviewed))
+        self.assertEqual({item["ticker"] for item in status["disagreements"]}, reviewed)
+        item = status["disagreements"][0]
+        self.assertEqual(item["review_date"], TRADE_DATE.isoformat())
+        self.assertAlmostEqual(item["stored_close"], self._stored_close(item["ticker"]))
+        self.assertGreater(item["bar_close"], 40)
+
+        # A later bar that agrees still fills the row.
+        self._wild_yahoo(settings, [TRADE_DATE])
+        self.assertEqual({row["ticker"] for row in self._open_close_rows(settings)}, reviewed)
+        status = open_close_capture_status(settings, [TRADE_DATE])
+        self.assertEqual((status["captured"], status["not_captured"]), (len(reviewed), 0))
+        self.assertEqual(status["disagreements"], [])
+
+    def test_bars_stored_before_the_review_are_checked_too(self) -> None:
+        settings = self._settings("before_review")
+        self._seed(settings)
+        self._wild_yahoo(settings, [TRADE_DATE], agree=False)
+        self._review_flow(settings)
+        plain, _ = self._reviewed("before_review_plain")
+        self.assertEqual(self._primary_evidence(settings), self._primary_evidence(plain))
+        self.assertEqual(self._open_close_rows(settings), [])
+        self.assertTrue(open_close_capture_status(settings, [TRADE_DATE])["disagreements"])
+
+    def test_a_split_adjusted_batch_is_captured_with_the_source_prices(self) -> None:
+        settings, ticker = self._reviewed("split")
+        close = self._stored_close(ticker) / 5
+        # _seed_review_day stores a previous close of 10.00, so 2.00 after a 5:1 split.
+        persist_yahoo_prices(
+            settings,
+            [(ticker, SIGNAL_DATE, 1.9, 2.0, 1.0), (ticker, TRADE_DATE, close / 1.01, close, 1.0)],
+            fetched_at=datetime(2026, 11, 20, 8, 0, tzinfo=UTC),
+        )
+        rows = self._open_close_rows(settings)
+        self.assertEqual([(row["ticker"], row["return_pct"]) for row in rows], [(ticker, 0.01)])
+        self.assertAlmostEqual(rows[0]["close_price"], close)
+
+    def test_the_previous_bar_must_come_from_the_same_download(self) -> None:
+        settings, ticker = self._reviewed("batches")
+        close = self._stored_close(ticker) / 5
+        first = datetime(2026, 11, 20, 8, 0, tzinfo=UTC)
+        persist_yahoo_prices(settings, [(ticker, SIGNAL_DATE, 1.9, 2.0, 1.0)], fetched_at=first)
+        persist_yahoo_prices(
+            settings, [(ticker, TRADE_DATE, close / 1.01, close, 1.0)], fetched_at=first + timedelta(hours=1)
+        )
+        self.assertEqual(self._open_close_rows(settings), [])
+        self.assertEqual(len(open_close_capture_status(settings, [TRADE_DATE])["disagreements"]), 1)
 
 
 class OpenCloseMigrationTests(unittest.TestCase):

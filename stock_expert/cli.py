@@ -35,7 +35,7 @@ from stock_expert.trading_calendar import (
     next_trading_session,
     previous_trading_session,
 )
-from stock_expert.yahoo import download_ohlcv_command, import_ohlcv_excel_command
+from stock_expert.yahoo import YahooRefusedError, download_ohlcv_command, import_ohlcv_excel_command
 
 
 def _add_market_date_override(parser: argparse.ArgumentParser) -> None:
@@ -223,31 +223,39 @@ def main() -> int:
         print(review)
         return 0
     if args.command == "download-ohlcv":
-        print(
-            download_ohlcv_command(
-                settings=settings,
-                tickers=args.tickers,
-                days=args.days,
-                output_path=args.output,
-                import_db=args.import_db,
-                pause_seconds=args.pause_seconds,
-                max_retries=args.max_retries,
+        try:
+            print(
+                download_ohlcv_command(
+                    settings=settings,
+                    tickers=args.tickers,
+                    days=args.days,
+                    output_path=args.output,
+                    import_db=args.import_db,
+                    pause_seconds=args.pause_seconds,
+                    max_retries=args.max_retries,
+                )
             )
-        )
+        except YahooRefusedError as exc:
+            print(f"download-ohlcv: {exc}", file=sys.stderr)
+            return 1
         return 0
     if args.command == "import-ohlcv-excel":
-        print(
-            import_ohlcv_excel_command(
-                settings=settings,
-                input_path=args.input,
-                start_date=args.start_date,
-                end_date=args.end_date,
-                pause_seconds=args.pause_seconds,
-                max_retries=args.max_retries,
-                batch_size=args.batch_size,
-                batch_pause_seconds=args.batch_pause_seconds,
+        try:
+            print(
+                import_ohlcv_excel_command(
+                    settings=settings,
+                    input_path=args.input,
+                    start_date=args.start_date,
+                    end_date=args.end_date,
+                    pause_seconds=args.pause_seconds,
+                    max_retries=args.max_retries,
+                    batch_size=args.batch_size,
+                    batch_pause_seconds=args.batch_pause_seconds,
+                )
             )
-        )
+        except YahooRefusedError as exc:
+            print(f"import-ohlcv-excel: {exc}", file=sys.stderr)
+            return 1
         return 0
     if args.command == "import-daily-csv":
         try:

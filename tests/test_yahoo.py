@@ -14,8 +14,10 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlparse
 
 from stock_expert.config import Settings
+from stock_expert.database import connect, init_db
 from stock_expert.yahoo import (
     YahooChartError,
+    YahooRefusedError,
     download_ohlcv_command,
     fetch_yahoo_ohlcv,
     fetch_yahoo_ohlcv_with_retry,
@@ -40,7 +42,7 @@ class _FakeResponse:
         return self.body
 
 
-class YahooTests(unittest.TestCase):
+class YahooTestCase(unittest.TestCase):
     def setUp(self) -> None:
         base_dir = Path(__file__).resolve().parent.parent / ".test_tmp" / f"yahoo_{uuid.uuid4().hex}"
         self.settings = Settings(
@@ -49,6 +51,7 @@ class YahooTests(unittest.TestCase):
             db_path=base_dir / "data" / "test.db",
         )
         self.settings.data_dir.mkdir(parents=True, exist_ok=True)
+        init_db(self.settings)
 
     def tearDown(self) -> None:
         shutil.rmtree(self.settings.base_dir, ignore_errors=True)
@@ -73,6 +76,8 @@ class YahooTests(unittest.TestCase):
             },
         ]
 
+
+class YahooTests(YahooTestCase):
     def test_normalize_yahoo_symbol_handles_local_and_qualified_codes(self) -> None:
         self.assertEqual(normalize_yahoo_symbol(" adel "), ("ADEL.IS", "ADEL"))
         self.assertEqual(normalize_yahoo_symbol("adel.is"), ("ADEL.IS", "ADEL"))
@@ -254,6 +259,9 @@ class YahooTests(unittest.TestCase):
         self.assertEqual(payload["rows_written"], 2)
         self.assertEqual(payload["rows_imported"], 2)
         self.assertEqual(payload["failures"][0]["ticker"], "FAIL")
+        self.assertEqual(
+            payload["open_close"], {"reviewed": 0, "captured": 0, "not_captured": 0, "disagreements": []}
+        )
         self.assertTrue((self.settings.data_dir / "download.csv").exists())
         self.assertEqual(len(persist_yahoo_prices.call_args.args[1]), 2)
         # The batch is stamped with the fetch start, not its save time (#50).
@@ -376,6 +384,117 @@ class YahooTests(unittest.TestCase):
         self.assertEqual(payload["sample_failures"][0]["ticker"], "FAIL")
         self.assertEqual(len(persist_yahoo_prices.call_args.args[1]), 2)
         self.assertEqual(sleep.call_count, 3)
+
+
+class SourceRefusalTests(YahooTestCase):
+    """A refusal by Yahoo ends the run; a problem with one ticker does not (#121)."""
+
+    def _refusal(self, code: int = 429, headers: dict[str, str] | None = None) -> HTTPError:
+        return HTTPError("https://example.test", code, "refused", headers or {}, io.BytesIO())
+
+    def _download(self, tickers: list[str], max_retries: int = 0) -> dict[str, object]:
+        return json.loads(
+            download_ohlcv_command(
+                self.settings,
+                tickers=tickers,
+                days=5,
+                output_path="data/download.csv",
+                import_db=True,
+                pause_seconds=0.0,
+                max_retries=max_retries,
+            )
+        )
+
+    def _stored_rows(self) -> tuple[int, int]:
+        with connect(self.settings) as conn:
+            return (
+                conn.execute("SELECT COUNT(*) FROM snapshot_runs").fetchone()[0],
+                conn.execute("SELECT COUNT(*) FROM stocks").fetchone()[0],
+            )
+
+    def test_refusal_stops_at_the_first_refused_ticker(self) -> None:
+        for code in (401, 403, 429):
+            with (
+                self.subTest(code=code),
+                patch("stock_expert.yahoo.fetch_yahoo_ohlcv", side_effect=self._refusal(code)) as fetch,
+                patch("stock_expert.yahoo.time.sleep"),
+            ):
+                with self.assertRaises(YahooRefusedError) as caught:
+                    self._download(["AAA", "BBB", "CCC"])
+                self.assertEqual([call.args[0] for call in fetch.call_args_list], ["AAA.IS"])
+                message = str(caught.exception)
+                self.assertIn(f"HTTP {code}", message)
+                self.assertIn("ticker 1 of 3", message)
+                self.assertIn("nothing was written", message)
+
+    def test_refusal_after_good_tickers_writes_nothing(self) -> None:
+        with (
+            patch("stock_expert.yahoo.fetch_yahoo_ohlcv", side_effect=[self._history(), self._refusal()]),
+            patch("stock_expert.yahoo.time.sleep"),
+        ):
+            with self.assertRaisesRegex(YahooRefusedError, "ticker 2 of 3"):
+                self._download(["AAA", "BBB", "CCC"])
+        self.assertEqual(self._stored_rows(), (0, 0))
+        self.assertFalse((self.settings.data_dir / "download.csv").exists())
+
+    def test_excel_import_stops_on_refusal_and_writes_nothing(self) -> None:
+        with (
+            patch("stock_expert.yahoo.load_tickers_from_excel", return_value=["AAA", "BBB", "CCC"]),
+            patch("stock_expert.yahoo.fetch_yahoo_ohlcv", side_effect=[self._history(), self._refusal()]) as fetch,
+            patch("stock_expert.yahoo.time.sleep"),
+        ):
+            with self.assertRaisesRegex(YahooRefusedError, "ticker 2 of 3"):
+                import_ohlcv_excel_command(
+                    self.settings,
+                    input_path="tickers.xlsx",
+                    start_date="2026-04-20",
+                    end_date="2026-04-21",
+                    pause_seconds=0.0,
+                    max_retries=0,
+                    batch_size=0,
+                    batch_pause_seconds=0.0,
+                )
+        self.assertEqual(fetch.call_count, 2)
+        self.assertEqual(self._stored_rows(), (0, 0))
+
+    def test_a_passing_429_and_a_one_ticker_problem_do_not_stop_the_run(self) -> None:
+        missing = HTTPError("https://example.test", 404, "Not Found", {}, io.BytesIO())
+        with (
+            patch(
+                "stock_expert.yahoo.fetch_yahoo_ohlcv",
+                side_effect=[self._refusal(), self._history(), missing, URLError("timed out"), self._history()],
+            ),
+            patch("stock_expert.yahoo.time.sleep"),
+        ):
+            # AAA recovers on its retry, BBB is unknown, CCC times out once and recovers.
+            payload = self._download(["AAA", "BBB", "CCC"], max_retries=1)
+        self.assertEqual(payload["downloaded_tickers"], ["AAA", "CCC"])
+        self.assertEqual([item["ticker"] for item in payload["failures"]], ["BBB"])
+        self.assertGreater(payload["rows_imported"], 0)
+
+    def test_a_long_retry_after_is_a_refusal_not_a_long_sleep(self) -> None:
+        with (
+            patch(
+                "stock_expert.yahoo.fetch_yahoo_ohlcv", side_effect=self._refusal(headers={"Retry-After": "3600"})
+            ) as fetch,
+            patch("stock_expert.yahoo.time.sleep") as sleep,
+        ):
+            with self.assertRaisesRegex(YahooRefusedError, "Retry-After: 3600"):
+                self._download(["AAA", "BBB"], max_retries=4)
+        self.assertEqual(fetch.call_count, 1)
+        sleep.assert_not_called()
+
+    def test_an_http_date_retry_after_falls_back_to_backoff(self) -> None:
+        error = self._refusal(headers={"Retry-After": "Fri, 01 Jan 2027 09:00:00 GMT"})
+        with (
+            patch("stock_expert.yahoo.fetch_yahoo_ohlcv", side_effect=[error, self._history()]),
+            patch("stock_expert.yahoo.random.uniform", return_value=0.0),
+            patch("stock_expert.yahoo.time.sleep") as sleep,
+        ):
+            self.assertEqual(
+                fetch_yahoo_ohlcv_with_retry("AAA.IS", 5, max_retries=1, pause_seconds=0.5), self._history()
+            )
+        sleep.assert_called_once_with(0.5)
 
 
 if __name__ == "__main__":

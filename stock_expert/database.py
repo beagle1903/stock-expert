@@ -18,6 +18,7 @@ from stock_expert.models import (
     SignalRow,
     Weights,
 )
+from stock_expert.open_close import check_open_close_bar, open_close_return
 from stock_expert.pilot import (
     LLM_PILOT_DECISION_REASON,
     LLM_PILOT_PREFIX,
@@ -36,7 +37,7 @@ OPERATIONAL_SNAPSHOT_SOURCES = (DAILY_CSV_SOURCE, LEGACY_SOURCE)
 # Allow-list: only these labels may feed ranking, selection, review pricing, and
 # price-history windows. Any other label (yahoo_ohlcv, yahoo_history_browser,
 # future repair labels) is non-operational by default. Built from constants only.
-_OPERATIONAL_SNAPSHOT_SQL = "source_label IN ({})".format(
+OPERATIONAL_SNAPSHOT_SQL = "source_label IN ({})".format(
     ", ".join(f"'{label}'" for label in OPERATIONAL_SNAPSHOT_SOURCES)
 )
 
@@ -924,7 +925,7 @@ def get_latest_snapshot_id(settings: Settings, target_date: date) -> int | None:
             SELECT id
             FROM snapshot_runs
             WHERE snapshot_date = ?
-              AND {_OPERATIONAL_SNAPSHOT_SQL}
+              AND {OPERATIONAL_SNAPSHOT_SQL}
             ORDER BY id DESC
             LIMIT 1
             """,
@@ -939,7 +940,7 @@ def _latest_snapshot_ids_between(conn: sqlite3.Connection, start_date: date, end
         SELECT id, snapshot_date
         FROM snapshot_runs
         WHERE snapshot_date BETWEEN ? AND ?
-          AND {_OPERATIONAL_SNAPSHOT_SQL}
+          AND {OPERATIONAL_SNAPSHOT_SQL}
         ORDER BY snapshot_date DESC, id DESC
         """,
         (start_date.isoformat(), end_date.isoformat()),
@@ -966,7 +967,7 @@ def upsert_prices(settings: Settings, rows: Iterable[tuple]) -> None:
                 SELECT id, snapshot_date
                 FROM snapshot_runs
                 WHERE snapshot_date IN ({placeholders})
-                  AND {_OPERATIONAL_SNAPSHOT_SQL}
+                  AND {OPERATIONAL_SNAPSHOT_SQL}
                 ORDER BY id DESC
                 """,
                 [day.isoformat() for day in legacy_dates],
@@ -1047,25 +1048,41 @@ def capture_open_close_returns(settings: Settings, review_date: date) -> int:
         return _capture_open_close_returns_conn(conn, review_date)
 
 
-def _capture_open_close_returns_conn(conn: sqlite3.Connection, review_date: date) -> int:
-    """Record the secondary Yahoo open-to-close return for one review date (#50).
+def _reviewed_prices_conn(conn: sqlite3.Connection, review_date: date) -> dict[str, tuple[float | None, float | None]]:
+    """Stored (previous close, close) per ticker that may get an open-to-close row:
+    operational review picks and both bucketed-default pilot arms, not LLM shadow pilots."""
+    rows = conn.execute(
+        """
+        SELECT pilot.ticker, pilot.open_price, pilot.close_price
+        FROM strategy_pilot_picks AS pilot
+        WHERE pilot.pilot_name = :pilot AND pilot.review_date = :day
+        UNION ALL
+        SELECT result.ticker, result.open_price, result.close_price
+        FROM review_pick_results AS result
+        JOIN review_runs AS review ON review.id = result.review_run_id
+        WHERE review.review_date = :day
+        """,
+        {"day": review_date.isoformat(), "pilot": PILOT_NAME},
+    ).fetchall()
+    # Review picks come last, so they win: they are the primary evidence and, unlike
+    # a pilot arm's, never NULL. Both are priced from the same review-date snapshot.
+    return {str(row["ticker"]): (row["open_price"], row["close_price"]) for row in rows}
 
-    Targets only tickers already reviewed on ``review_date``: operational review
-    picks and both bucketed-default pilot arms (not LLM shadow pilots). Reads
-    only the ``yahoo_ohlcv`` bar dated ``review_date`` itself (newest such run per
-    ticker), so no later bar can leak in, and only from a run imported after that
-    day's close, so a partial intraday bar is never captured. Insert-once: an existing row is never
-    replaced, and nothing here touches a primary figure. Returns rows added.
+
+def _uncaptured_open_close_bars_conn(conn: sqlite3.Connection, review_date: date) -> list[dict[str, object]]:
+    """The newest usable ``yahoo_ohlcv`` bar per reviewed ticker with no captured row,
+    each with its check against the stored review price (#121).
+
+    Only bars dated ``review_date`` itself count, so no later bar can leak in, and
+    only from a run imported after that day's close, so never a partial intraday bar.
+    The previous close comes from the same download: an adjustment between two
+    downloads would otherwise change the scale inside the daily return.
     """
     day = review_date.isoformat()
-    cursor = conn.execute(
+    reviewed = _reviewed_prices_conn(conn, review_date)
+    rows = conn.execute(
         f"""
-        INSERT OR IGNORE INTO open_close_returns (
-            review_date, ticker, source_label, source_snapshot_id,
-            open_price, close_price, return_pct
-        )
-        SELECT s.date, s.ticker, r.source_label, s.snapshot_id, s.open_price, s.close_price,
-               ROUND((s.close_price - s.open_price) / s.open_price, 6)
+        SELECT s.ticker, s.snapshot_id, s.open_price, s.close_price, r.imported_at, r.source_dir
         FROM stocks AS s
         JOIN snapshot_runs AS r ON r.id = s.snapshot_id
         WHERE r.source_label = '{YAHOO_OHLCV_SOURCE}'
@@ -1074,32 +1091,113 @@ def _capture_open_close_returns_conn(conn: sqlite3.Connection, review_date: date
           AND s.date = :day
           AND s.open_price > 0
           AND s.close_price > 0
-          AND s.snapshot_id = (
-              SELECT MAX(s2.snapshot_id)
-              FROM stocks AS s2
-              JOIN snapshot_runs AS r2 ON r2.id = s2.snapshot_id
-              WHERE r2.source_label = '{YAHOO_OHLCV_SOURCE}'
-                AND r2.snapshot_date = :day
-                AND r2.imported_at >= :after_close
-                AND s2.date = :day
-                AND s2.ticker = s.ticker
-                AND s2.open_price > 0
-                AND s2.close_price > 0
-          )
-          AND s.ticker IN (
-              SELECT result.ticker
-              FROM review_pick_results AS result
-              JOIN review_runs AS review ON review.id = result.review_run_id
-              WHERE review.review_date = :day
-              UNION
-              SELECT pilot.ticker
-              FROM strategy_pilot_picks AS pilot
-              WHERE pilot.pilot_name = :pilot AND pilot.review_date = :day
-          )
+          AND s.ticker NOT IN (SELECT ticker FROM open_close_returns WHERE review_date = :day)
+        ORDER BY s.snapshot_id
         """,
-        {"day": day, "pilot": PILOT_NAME, "after_close": f"{day} {OPEN_CLOSE_MIN_IMPORT_UTC_TIME}"},
+        {"day": day, "after_close": f"{day} {OPEN_CLOSE_MIN_IMPORT_UTC_TIME}"},
+    ).fetchall()
+    newest = {str(row["ticker"]): row for row in rows if str(row["ticker"]) in reviewed}
+    bars = []
+    for ticker, row in sorted(newest.items()):
+        previous = conn.execute(
+            f"""
+            SELECT s.close_price
+            FROM snapshot_runs AS r
+            JOIN stocks AS s ON s.snapshot_id = r.id
+            WHERE r.source_label = '{YAHOO_OHLCV_SOURCE}'
+              AND r.imported_at = ? AND r.source_dir = ? AND r.snapshot_date < ?
+              AND s.ticker = ? AND s.close_price > 0
+            ORDER BY r.snapshot_date DESC, r.id DESC
+            LIMIT 1
+            """,
+            (row["imported_at"], row["source_dir"], day, ticker),
+        ).fetchone()
+        stored_previous_close, stored_close = reviewed[ticker]
+        bars.append(
+            {
+                "ticker": ticker,
+                "snapshot_id": int(row["snapshot_id"]),
+                "open_price": float(row["open_price"]),
+                "close_price": float(row["close_price"]),
+                "previous_close": float(previous["close_price"]) if previous is not None else None,
+                "stored_previous_close": stored_previous_close,
+                "stored_close": stored_close,
+                "check": check_open_close_bar(
+                    stored_previous_close,
+                    stored_close,
+                    float(row["close_price"]),
+                    float(previous["close_price"]) if previous is not None else None,
+                ),
+            }
+        )
+    return bars
+
+
+def _capture_open_close_returns_conn(conn: sqlite3.Connection, review_date: date) -> int:
+    """Record the secondary Yahoo open-to-close return for one review date (#50).
+
+    Insert-once, so a bar is captured only when it agrees with the stored review
+    price (#121); ``open_close_capture_status`` reports the ones that do not.
+    Nothing here touches a primary figure. Returns rows added.
+    """
+    agreeing = [bar for bar in _uncaptured_open_close_bars_conn(conn, review_date) if bar["check"].agrees]
+    conn.executemany(
+        """
+        INSERT OR IGNORE INTO open_close_returns (
+            review_date, ticker, source_label, source_snapshot_id,
+            open_price, close_price, return_pct
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        [
+            (
+                review_date.isoformat(),
+                bar["ticker"],
+                YAHOO_OHLCV_SOURCE,
+                bar["snapshot_id"],
+                bar["open_price"],
+                bar["close_price"],
+                open_close_return(bar["open_price"], bar["close_price"]),
+            )
+            for bar in agreeing
+        ],
     )
-    return int(cursor.rowcount or 0)
+    return len(agreeing)
+
+
+def open_close_capture_status(settings: Settings, review_dates: Iterable[date]) -> dict[str, object]:
+    """Read-only: how many reviewed (review date, ticker) pairs on these dates have an
+    open-to-close row, and which stored bars were refused by the price check (#121)."""
+    reviewed = captured = 0
+    disagreements: list[dict[str, object]] = []
+    with connect(settings) as conn:
+        for day in sorted(set(review_dates)):
+            tickers = _reviewed_prices_conn(conn, day)
+            if not tickers:
+                continue
+            reviewed += len(tickers)
+            captured += conn.execute(
+                "SELECT COUNT(*) FROM open_close_returns WHERE review_date = ?", (day.isoformat(),)
+            ).fetchone()[0]
+            disagreements.extend(
+                {
+                    "review_date": day.isoformat(),
+                    "ticker": bar["ticker"],
+                    "reason": bar["check"].status,
+                    "stored_previous_close": bar["stored_previous_close"],
+                    "stored_close": bar["stored_close"],
+                    "bar_previous_close": bar["previous_close"],
+                    "bar_close": bar["close_price"],
+                }
+                for bar in _uncaptured_open_close_bars_conn(conn, day)
+                if not bar["check"].agrees
+            )
+    return {
+        "reviewed": reviewed,
+        "captured": captured,
+        "not_captured": reviewed - captured,
+        "disagreements": disagreements,
+    }
 
 
 def _upsert_prices_conn(conn: sqlite3.Connection, rows: Iterable[tuple]) -> None:
@@ -2636,7 +2734,7 @@ def _operational_snapshot_dates_conn(conn: sqlite3.Connection, as_of: date, limi
             SELECT DISTINCT snapshot_date AS date
             FROM snapshot_runs
             WHERE snapshot_date <= ?
-              AND {_OPERATIONAL_SNAPSHOT_SQL}
+              AND {OPERATIONAL_SNAPSHOT_SQL}
             ORDER BY snapshot_date DESC
             LIMIT ?
             """,
@@ -2661,7 +2759,7 @@ def load_session_coverage_inputs(settings: Settings, start: date | None, end: da
     Only reviews recorded on or before ``end`` count, so a historical report
     never sees a review made after its as-of date.
     """
-    where = f"snapshot_date <= ? AND {_OPERATIONAL_SNAPSHOT_SQL}"
+    where = f"snapshot_date <= ? AND {OPERATIONAL_SNAPSHOT_SQL}"
     params: list[object] = [end.isoformat()]
     if start is not None:
         where += " AND snapshot_date >= ?"
@@ -2740,7 +2838,7 @@ def get_stored_company_names(
                 SELECT MAX(id)
                 FROM snapshot_runs
                 WHERE snapshot_date IN ({placeholders}) {id_filter}
-                  AND {_OPERATIONAL_SNAPSHOT_SQL}
+                  AND {OPERATIONAL_SNAPSHOT_SQL}
                 GROUP BY snapshot_date
             )
             """,
@@ -2812,7 +2910,7 @@ def get_point_in_time_market_data(
             FROM snapshot_runs
             WHERE id <= ?
               AND snapshot_date <= (SELECT snapshot_date FROM snapshot_runs WHERE id = ?)
-              AND {_OPERATIONAL_SNAPSHOT_SQL}
+              AND {OPERATIONAL_SNAPSHOT_SQL}
             GROUP BY snapshot_date
             ORDER BY snapshot_date DESC
             LIMIT ?
@@ -2888,7 +2986,7 @@ def get_reviewed_basket_rows(settings: Settings, through_review_date: date) -> l
                                  FROM snapshot_runs
                                  WHERE snapshot_date = rr.review_date
                                    AND datetime(imported_at) <= datetime(rr.created_at)
-                                   AND {_OPERATIONAL_SNAPSHOT_SQL}
+                                   AND {OPERATIONAL_SNAPSHOT_SQL}
                              )
                        ) AS priced_at_review
                 FROM review_runs rr

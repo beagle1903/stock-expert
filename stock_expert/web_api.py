@@ -20,6 +20,7 @@ from stock_expert.config import Settings, get_settings
 from stock_expert.constants import MIN_DAILY_WIN_RETURN
 from stock_expert.daily_csv import inspect_market_date_file, market_date_consensus_problem, market_date_problem
 from stock_expert.database import (
+    OPERATIONAL_SNAPSHOT_SQL,
     MAX_SNAPSHOT_MAPPING_FAILURES,
     connect,
     get_latest_snapshot_id,
@@ -409,11 +410,13 @@ def load_snapshot_detail(settings: Settings, snapshot_id: int) -> dict[str, Any]
         ).fetchone()
         if selected is None:
             return None
+        # Operational runs only: a Yahoo import between two daily snapshots
+        # must not hide a coverage regression (#121).
         prior = connection.execute(
             f"""
             SELECT {_SNAPSHOT_QUALITY_COLUMNS}
             FROM snapshot_runs
-            WHERE id < ?
+            WHERE id < ? AND {OPERATIONAL_SNAPSHOT_SQL}
             ORDER BY id DESC
             LIMIT 1
             """,
