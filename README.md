@@ -44,6 +44,7 @@ Current runtime mode: daily CSV snapshots.
 
 ## Start Here
 
+- How the strategy works, in plain language: [wiki page](https://github.com/beagle1903/stock-expert/wiki/How-the-strategy-works)
 - Durable repo memory: [memory.md](memory.md)
 - Current work: [open GitHub issues](https://github.com/beagle1903/stock-expert/issues)
 - Project context: [docs/context/project.md](docs/context/project.md)
